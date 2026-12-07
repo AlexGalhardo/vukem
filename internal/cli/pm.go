@@ -40,7 +40,7 @@ type jsPM struct {
 const (
 	npmVersion  = "12.2.3"
 	bunVersion  = "1.4.5"
-	pnpmVersion = "12.23.0"
+	pnpmVersion = "12.27.0"
 	yarnVersion = "1.22.22"
 )
 

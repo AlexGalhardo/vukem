@@ -9,15 +9,15 @@
   },
   "dependencies": {
     "@inertiajs/svelte": "3.11.0",
-    "svelte": "5.59.1"
+    "svelte": "5.60.2"
   },
   "devDependencies": {
     "@inertiajs/vite": "3.11.0",
-    "@sveltejs/vite-plugin-svelte": "7.3.2",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
     "@tailwindcss/vite": "4.3.5",
-    "svelte-check": "4.7.8",
+    "svelte-check": "4.7.9",
     "tailwindcss": "4.3.5",
     "typescript": "6.0.3",
-    "vite": "8.3.8"
+    "vite": "8.4.1"
   }
 }
