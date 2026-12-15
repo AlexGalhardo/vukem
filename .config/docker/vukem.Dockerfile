@@ -8,7 +8,7 @@
 #
 # Debian (glibc), not Alpine: Bun's default Linux build links glibc, and the
 # golang Debian image already ships git and ca-certificates.
-ARG GO_IMAGE=golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+ARG GO_IMAGE=golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
 
 FROM ${GO_IMAGE} AS build
 ARG VERSION=devel

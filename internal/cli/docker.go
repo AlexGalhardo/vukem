@@ -19,7 +19,7 @@ var dockerFS embed.FS
 // unreviewed image, even if a tag is republished; the tag and its digest are
 // bumped together with the toolchain.
 const (
-	nodeImage = "node:24.22.3-alpine3.24@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5"
+	nodeImage = "node:24.24.0-alpine3.25@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4"
 	bunImage  = "oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b"
 )
 
