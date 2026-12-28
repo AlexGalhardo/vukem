@@ -223,5 +223,9 @@ Exported identifiers added after the inventory above, each additive under the [s
 | `queue` | `Carried`, `Carried.Scope`, `Carried.Encode`, `DecodeCarried`, `Queue.Carry`, `Queue.DispatchKindCarriedTx`, `ErrScopedPrune` | Multi-job work keeps the values of its start; batch pruning is not a tenant operation |
 | `orm` | `Query.WhereJSON`, `Query.OrWhereJSON`, `Query.WhereJSONContains`, `Query.OrWhereJSONContains` | Filter on a value inside a JSON column, with the same meaning on every dialect |
 | `orm` | `Query.LimitPer` | A limit per parent in eager loading |
+| `cache` | `Observer`, `Event`, `Operation`, `OpGet`, `OpPut`, `OpAdd`, `OpForget`, `OpForgetPrefix`, `OpFlush`, `OpIncrement`, `Cache.SetObserver`, `Cache.AddObserver` | Tracing and metrics of the cache |
+| `queue` | `Propagator.Optional` | A best-effort value, such as a trace context, that never makes a dispatch or an attempt fail |
+| root | `Instrumentation.Cache`, `Instrumentation.Propagators` | Instrumentation hooks of the cache and of jobs |
+| `drivers/otel` | `Observer.ObserveCache`, `TracePropagator`, `WithCacheKeys`, `Config.CacheKeys`, `CacheOperationKey`, `CacheHitKey`, `CacheKeyKey`, `MetricCacheDuration`, `MetricCacheLookups` | Cache spans, hit ratio and jobs linked to their request |
 | `database` | `Capabilities.WindowFunctions` | The dialect has window functions; `LimitPer` fails without it |
 | `orm` | `HasOneThrough`, `HasManyThrough` (`Get`, `Loaded`, `IsZero`, `MarshalJSON`) | Relations through another model |

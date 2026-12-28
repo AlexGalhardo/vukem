@@ -238,12 +238,16 @@ func (a *App) Queue() (*queue.Queue, error) {
 		q := queue.New(d, a.Log)
 		q.SetClock(a.now)
 
-		if err := q.Propagate(a.jobValues...); err != nil {
-			a.queueErr = err
-			return
+		observers, values := a.jobHooks()
+
+		for _, propagators := range [][]queue.Propagator{a.jobValues, values} {
+			if err := q.Propagate(propagators...); err != nil {
+				a.queueErr = err
+				return
+			}
 		}
 
-		for _, obs := range a.jobObservers() {
+		for _, obs := range observers {
 			q.AddObserver(obs)
 		}
 

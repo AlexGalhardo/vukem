@@ -28,6 +28,37 @@ type Propagator struct {
 	// one key per value, so the job of one tenant never counts as a duplicate of another's. Leave it false for
 	// values that differ between dispatches of the same work, such as a request id, or Unique would stop matching.
 	Scope bool
+	// Optional says the job can run without the value, as it can without a trace context. Such a value never makes a
+	// dispatch or an attempt fail: it is left out when the jobs table has no meta column or when it would pass
+	// [MaxMetaBytes], and a job that lost it still runs. An Optional value cannot Scope.
+	//
+	// An [Observer] gets the Optional values in the context of JobProcessed and JobFailed, so Inject must be cheap
+	// and free of side effects.
+	Optional bool
+}
+
+// optionalPrefix starts the stored key of an Optional value, so that every process and driver can tell it apart from
+// a value the job must not run without, also one that does not register its propagator.
+const optionalPrefix = "~"
+
+// metaKey is the key of p in [Message].Meta.
+func (p Propagator) metaKey() string {
+	if p.Optional {
+		return optionalPrefix + p.Key
+	}
+
+	return p.Key
+}
+
+// required reports whether meta holds a value the job must not run without.
+func required(meta map[string]string) bool {
+	for key := range meta {
+		if !strings.HasPrefix(key, optionalPrefix) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // MaxMetaBytes bounds the keys and values the propagators add to one job.
@@ -56,6 +87,14 @@ func (q *Queue) Propagate(propagators ...Propagator) error {
 			return fmt.Errorf("queue: propagator %q needs a key, Extract and Inject", p.Key)
 		}
 
+		if strings.HasPrefix(p.Key, optionalPrefix) {
+			return fmt.Errorf("queue: propagator %q: a key cannot start with %q", p.Key, optionalPrefix)
+		}
+
+		if p.Optional && p.Scope {
+			return fmt.Errorf("queue: propagator %q: an Optional value cannot Scope", p.Key)
+		}
+
 		if slices.ContainsFunc(all, func(o Propagator) bool { return o.Key == p.Key }) {
 			return fmt.Errorf("%w: %q", ErrDuplicatePropagator, p.Key)
 		}
@@ -79,27 +118,41 @@ func (q *Queue) propagatorList() []Propagator {
 // the scope: the keys and values of those that scope uniqueness, by key.
 func (q *Queue) extractMeta(ctx context.Context) (map[string]string, []string, error) {
 	var (
-		meta map[string]string
-		size int
+		meta  map[string]string
+		size  int
+		hints []Propagator
 	)
 
-	for _, p := range q.propagatorList() {
-		v, ok := p.Extract(ctx)
-		if !ok {
-			continue
-		}
-
+	add := func(key, v string) {
 		if meta == nil {
 			meta = map[string]string{}
 		}
 
-		meta[p.Key] = v
-		size += len(p.Key) + len(v)
+		meta[key] = v
+		size += len(key) + len(v)
+	}
+
+	for _, p := range q.propagatorList() {
+		if p.Optional {
+			hints = append(hints, p)
+			continue
+		}
+
+		if v, ok := p.Extract(ctx); ok {
+			add(p.Key, v)
+		}
 	}
 
 	if size > MaxMetaBytes {
 		return nil, nil, fmt.Errorf("%w: %d bytes over the keys %v", ErrMetaTooLarge, size,
 			slices.Sorted(maps.Keys(meta)))
+	}
+
+	// The optional values take what room the others left.
+	for _, p := range hints {
+		if v, ok := p.Extract(ctx); ok && size+len(p.metaKey())+len(v) <= MaxMetaBytes {
+			add(p.metaKey(), v)
+		}
 	}
 
 	return meta, q.scopeOf(meta), nil
@@ -145,7 +198,7 @@ func markValues(id string) string {
 }
 
 // valuesLost reports a job that should have values and has none.
-func valuesLost(m *Message) bool { return len(m.Meta) == 0 && strings.HasSuffix(m.ID, valuesSuffix) }
+func valuesLost(m *Message) bool { return !required(m.Meta) && strings.HasSuffix(m.ID, valuesSuffix) }
 
 // scopedID is the id of a unique or debounced job dispatched inside a scope. Every part is length-prefixed, so no
 // two sets of parts encode alike, and the "s:" keeps it apart from the ids of unscoped jobs.
@@ -169,10 +222,42 @@ func (q *Queue) injectMeta(ctx context.Context, meta map[string]string) context.
 	}
 
 	for _, p := range q.propagatorList() {
-		if v, ok := meta[p.Key]; ok {
+		if v, ok := meta[p.metaKey()]; ok {
 			ctx = p.Inject(ctx, v)
 		}
 	}
 
 	return ctx
+}
+
+// observerContext is ctx with the Optional values of m, for the report of an attempt: a tracer needs them to place
+// the job in the trace of its dispatch. A panic of Inject leaves ctx as it is; the attempt, which restores every
+// value, is what reports it.
+func (q *Queue) observerContext(ctx context.Context, meta map[string]string) (out context.Context) {
+	out = ctx
+
+	q.mu.RLock()
+	observed := q.obs != nil
+	q.mu.RUnlock()
+
+	if !observed || len(meta) == 0 {
+		return out
+	}
+
+	defer func() {
+		if p := recover(); p != nil {
+			out = ctx
+
+			q.log.WarnContext(ctx, "queue: a propagator panicked restoring a value for an observer",
+				"panic", fmt.Sprint(p))
+		}
+	}()
+
+	for _, p := range q.propagatorList() {
+		if v, ok := meta[p.metaKey()]; ok && p.Optional {
+			out = p.Inject(out, v)
+		}
+	}
+
+	return out
 }

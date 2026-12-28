@@ -99,7 +99,7 @@ func Flexible[T any](ctx context.Context, c *Cache, key string, fresh, stale tim
 
 func (f flexible[T]) get(ctx context.Context) (T, error) {
 	// A store that fails to answer is a miss, as in Remember.
-	if e, ok, err := f.read(ctx); err == nil && ok {
+	if e, ok, err := f.lookup(ctx); err == nil && ok {
 		var v T
 
 		if json.Unmarshal(e.Value, &v) == nil {
@@ -114,6 +114,16 @@ func (f flexible[T]) get(ctx context.Context) (T, error) {
 	return share(ctx, f.c, f.flight,
 		func() (T, error) { return f.get(ctx) },
 		func() (T, []byte, error) { return f.compute(ctx) })
+}
+
+// lookup is read for a caller, reported to the observers; the reads a refresh
+// makes to coordinate are not, so they do not count as hits.
+func (f flexible[T]) lookup(ctx context.Context) (aged, bool, error) {
+	t := f.c.begin()
+	e, ok, err := f.read(ctx)
+	f.c.end(ctx, t, Event{Op: OpGet, Key: f.name, Hit: ok, Err: err})
+
+	return e, ok, err
 }
 
 // read returns the stored entry; a value that is not one is a miss.
@@ -137,7 +147,7 @@ func (f flexible[T]) write(ctx context.Context, value []byte) error {
 		return err
 	}
 
-	return f.c.store.Set(ctx, f.key, b, f.stale)
+	return f.c.set(ctx, f.name, f.key, b, f.stale)
 }
 
 // compute is the work of a caller that has no value to return: it returns

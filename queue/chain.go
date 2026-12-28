@@ -164,7 +164,7 @@ func (q *Queue) follower(s step, env envelope, meta map[string]string) (*Message
 		ID: newID(), Kind: s.Kind, Queue: s.Queue, Payload: s.Payload, MaxRetries: s.MaxRetries, Timeout: s.Timeout,
 		AvailableAt: now, CreatedAt: now, Meta: meta,
 	}
-	if len(meta) > 0 {
+	if required(meta) {
 		m.ID = markValues(m.ID)
 	}
 

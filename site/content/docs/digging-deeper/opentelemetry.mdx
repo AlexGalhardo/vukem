@@ -1,6 +1,6 @@
 ---
 title: OpenTelemetry
-description: Trace every request, query, job, email and outbound call, export traces and metrics over OTLP/HTTP to any collector, and link your logs to traces with the drivers/otel module.
+description: Trace every request, query, job, email, cache operation and outbound call, export traces and metrics over OTLP/HTTP to any collector, and link your logs to traces with the drivers/otel module.
 ---
 
 When a page is slow or a request fails in production, a log line tells you *that* something went wrong, rarely *where*. [OpenTelemetry](https://opentelemetry.io/docs/what-is-opentelemetry/) (OTel) is the vendor-neutral standard for answering "where": it records what each request did, step by step, and sends it to a backend such as Grafana Tempo, Jaeger, Honeycomb, Datadog or Railway's tracing view. Vukem ships it as a separate module, `drivers/otel`, so only apps that use it download the OpenTelemetry SDK.
@@ -9,7 +9,7 @@ You will learn:
 
 - what traces, spans and metrics are, and what Vukem records for you;
 - how to turn tracing on with one provider and a few `OTEL_*` variables;
-- how database queries, queue jobs, emails and outbound HTTP calls show up;
+- how database queries, queue jobs, emails, cache operations and outbound HTTP calls show up;
 - how to export metrics, or switch them off for a traces-only backend;
 - how to link log lines to traces and add your own spans;
 - how to test your instrumentation without a collector.
@@ -47,7 +47,7 @@ import "github.com/AlexGalhardo/vukem/drivers/otel"
 app, err := vukem.New(
 	// First: its middleware then wraps everything the other
 	// providers add, and its hooks attach before anyone opens the
-	// database, the queue or the mailer.
+	// database, the queue, the mailer or the cache.
 	vukem.WithProviders(
 		otel.New(otel.Config{}),
 		// ...your other providers
@@ -61,7 +61,7 @@ When the app boots, the provider:
 1. reads the `OTEL_*` settings through `app.Source` (the process environment and `.env` files);
 2. builds a `TracerProvider` and, when metrics are on, a `MeterProvider`;
 3. installs the tracing middleware on the router;
-4. attaches an `otel.Observer` to the database, the queue and the mailer;
+4. attaches an `otel.Observer` to the database, the queue, the mailer and the cache, and registers `otel.TracePropagator` on the queue;
 5. wraps `app.Log` so log records carry trace ids;
 6. flushes pending spans and metrics when the app shuts down.
 
@@ -100,11 +100,12 @@ Open `http://localhost:16686`, pick the `shop` service and open the trace. You s
 | `app.Queue()` dispatch | `send <queue>` | producer | `messaging.system=vukem`, `messaging.destination.name`, `messaging.message.id`, `vukem.job.kind` |
 | `app.Queue()` attempt | `process <queue>` | consumer | as above, plus `vukem.job.attempt` |
 | `app.Mailer()` sends | `mail send` | client | none |
+| `app.Cache()` operations | `cache get`, `cache put`... | client | `vukem.cache.operation`, `vukem.cache.hit` on a get |
 | Outbound HTTP (opt-in) | `POST` | client | method, scheme, server address and port, status code |
 
 Attribute names follow the OpenTelemetry [semantic conventions](https://opentelemetry.io/docs/specs/semconv/), so every backend knows how to display them. Failures mark the span with status Error and an `error.type` attribute.
 
-What is **never** recorded: paths and query strings of requests, bound SQL arguments, job payloads, email addresses, subjects and bodies. These may carry tokens or personal data.
+What is **never** recorded: paths and query strings of requests, bound SQL arguments, job payloads, cached values, email addresses, subjects and bodies. These may carry tokens or personal data.
 
 ## HTTP request spans
 
@@ -118,7 +119,7 @@ Under the hood:
 - **5xx** responses mark the span as an error with `error.type` set to the code. 4xx responses do not: they are the client's mistake, not the server's.
 - A **panic** marks the span as an error with `error.type=panic`, ends it, and re-panics so the recovery middleware still answers.
 
-## Database, queue and mail spans
+## Database, queue, mail and cache spans
 
 The provider attaches an `otel.Observer` to the app with `app.Instrument`. Core Vukem never imports OpenTelemetry; it only offers these neutral hooks, and the observer turns their reports into spans and metrics.
 
@@ -130,7 +131,30 @@ The SQL text is off by default. `Config.QueryText: true` adds `db.query.text`. S
 
 **Mail.** Each send through `app.Mailer()` is a `mail send` client span, with no recipient, subject or body.
 
-Query and job reports arrive *after* the work is done, so their spans are back-dated by the reported duration and parented to the caller's context: a query inside a request is a child of the request span. A job run by a worker starts a **new trace**, because the dispatching request's context is not stored in the job.
+Query, job and cache reports arrive *after* the work is done, so their spans are back-dated by the reported duration and parented to the caller's context: a query inside a request is a child of the request span.
+
+### A job continues the trace of its request
+
+The provider registers `otel.TracePropagator()` on the queue. It stores the W3C `traceparent` and `tracestate` of the dispatch with the job, and the worker restores them.
+
+So the request, the `process <queue>` span of its job and the queries that job runs share one trace. They are children of the span that dispatched the job, next to the `send <queue>` span.
+
+The trace context is a best-effort value:
+
+- It never stores `baggage`, which may hold personal data.
+- A jobs table without the `meta` column keeps working; its jobs start a new trace. Run the queue migration to link them.
+- A worker on an older release ignores it.
+- Retries and later steps of a chain stay in the same trace.
+
+A queue you build yourself takes the propagator with `q.Propagate(otel.TracePropagator())`.
+
+### Cache spans
+
+Each operation of `app.Cache()` is a span: `get`, `put`, `add`, `forget`, `forget_prefix`, `flush` and `increment`. `Remember` shows as a `get` and, on a miss, a `put`.
+
+Locks and calls made on `Cache.Store()` directly are not traced.
+
+**Keys are off by default**, because they often hold ids or e-mail addresses. `Config.CacheKeys: true` adds `vukem.cache.key` to the spans, never to the metrics.
 
 ## Outbound HTTP calls
 
@@ -185,8 +209,12 @@ Some receivers accept traces only. Jaeger is one: with the generic endpoint, the
 | `db.client.operation.duration` | histogram, seconds | `db.system.name`, `db.operation.name`, `error.type` |
 | `messaging.process.duration` | histogram, seconds | `messaging.system`, `messaging.destination.name`, `vukem.job.kind`, `error.type` |
 | `vukem.queue.job.failures` | counter | as above |
+| `vukem.cache.operation.duration` | histogram, seconds | `vukem.cache.operation`, `vukem.cache.hit`, `error.type` |
+| `vukem.cache.lookups` | counter | `vukem.cache.operation=get`, `vukem.cache.hit` |
 
-The names are also Go constants: `otel.MetricHTTPServerDuration`, `MetricHTTPClientDuration`, `MetricDBDuration`, `MetricJobDuration` and `MetricJobFailures`. A histogram's count is the number of requests, queries or attempts, so you get throughput for free. The buckets go from 5 ms to 10 s.
+The names are also Go constants: `otel.MetricHTTPServerDuration`, `MetricHTTPClientDuration`, `MetricDBDuration`, `MetricJobDuration`, `MetricJobFailures`, `MetricCacheDuration` and `MetricCacheLookups`. A histogram's count is the number of requests, queries or attempts, so you get throughput for free. The buckets go from 5 ms to 10 s.
+
+The **hit ratio** of the cache is `vukem.cache.lookups` with `vukem.cache.hit=true` divided by all of `vukem.cache.lookups`. A `get` that failed counts in neither.
 
 To send metrics to a backend that does not speak OTLP, pass its reader:
 
@@ -329,8 +357,9 @@ Without the provider, wire the pieces yourself. Each one takes the same options:
 mw := otel.Middleware(tp, otel.WithMeterProvider(mp))
 app.Router.UseServer(mw)
 
-// Database, queue and mail spans. Call Instrument from a provider's
-// Register, before DB(), Queue() or Mailer() is first used.
+// Database, queue, mail and cache spans, and jobs linked to their request.
+// Call Instrument from a provider's Register, before DB(), Queue(),
+// Mailer() or Cache() is first used.
 ob := otel.NewObserver(tp, otel.WithMeterProvider(mp))
 if err := app.Instrument(ob.Instrumentation()); err != nil {
 	return err
@@ -346,9 +375,10 @@ app.Log = slog.New(otel.LogHandler(app.Log.Handler()))
 | `otel.WithPropagator(p)` | replaces W3C TraceContext + Baggage |
 | `otel.WithQueryText()` | records `db.query.text` |
 | `otel.WithDBSystem(name)` | sets `db.system.name` |
+| `otel.WithCacheKeys()` | records `vukem.cache.key` |
 | `otel.WithClientPropagation()` | `Transport` injects `traceparent` and `baggage` |
 
-`app.Instrument` called after the database, queue or mailer was built fails with `vukem.ErrInstrumentTooLate`, and none of its hooks is attached. The provider treats that as a boot error instead of a warning, because a silently partial trace is harder to notice than a failed boot.
+`app.Instrument` called after the database, queue, mailer or cache was built fails with `vukem.ErrInstrumentTooLate`, and none of its hooks is attached. The provider treats that as a boot error instead of a warning, because a silently partial trace is harder to notice than a failed boot.
 
 ## Shutting down
 
@@ -387,6 +417,7 @@ Every span and metric carries the same resource: `deployment.environment.name` f
 | `MetricReader` | from the variables | any `sdkmetric.Reader`; set, it turns metrics on |
 | `QueryText` | `false` | records the SQL text on database spans |
 | `DBSystem` | from `DATABASE_URL` | `db.system.name` on database spans and metrics |
+| `CacheKeys` | `false` | records the key on cache spans |
 | `Global` | `false` | also installs the providers (and the propagator) as OpenTelemetry globals |
 
 `Global` is for libraries instrumented through `otel.GetTracerProvider()`. Only signals that are on are installed, so a disabled one never replaces an existing global with a no-op.
@@ -410,7 +441,8 @@ Each is wrapped as `vukem: register *otel.Provider: ...`.
 ## Security
 
 - Spans record the **route pattern**, never the raw path or the query string, which may carry tokens or personal data.
-- SQL arguments, job payloads and email content are never recorded; the SQL text only with `QueryText`.
+- SQL arguments, job payloads, cached values and email content are never recorded; the SQL text only with `QueryText`, the cache key only with `CacheKeys`.
+- Only the trace context is stored with a job, never `baggage`.
 - Trace context is not sent to third parties unless you turn on `WithClientPropagation`.
 - Incoming `baggage` is set by the client: never trust it for decisions.
 - Do not put secrets or personal data in your own span attributes or baggage: they leave your infrastructure.
@@ -467,7 +499,7 @@ To test through the provider, pass `otel.Config{Exporter: tracetest.NewInMemoryE
 
 **Metrics errors on a traces-only backend.** With Jaeger, the log shows failed metric exports every minute. Add `OTEL_METRICS_EXPORTER=none`. On Railway the provider already skips that export; do not point metrics at the shared endpoint.
 
-**Registering the provider late.** A provider listed before `otel.New` that opens the database in its `Register` makes the boot fail with `vukem: register *otel.Provider: otel: vukem: Instrument must run before DB(), Queue() or Mailer() is first used (call it from a provider's Register)`.
+**Registering the provider late.** A provider listed before `otel.New` that opens the database in its `Register` makes the boot fail with `vukem: register *otel.Provider: otel: vukem: Instrument must run before DB(), Queue(), Mailer() or Cache() is first used (call it from a provider's Register)`.
 
 List `otel.New(...)` first in `vukem.WithProviders`.
 

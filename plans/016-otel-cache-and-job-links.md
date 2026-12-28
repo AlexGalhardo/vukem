@@ -1,6 +1,6 @@
 # 016: OpenTelemetry: cache spans and jobs linked to their request
 
-- **Status:** todo
+- **Status:** done
 - **Track:** Core
 - **Effort:** M
 - **Depends on:** 003
@@ -24,3 +24,10 @@ A trace stops at the dispatch: "jobs run by a worker start a new trace" (package
 
 - A benchmark shows no allocation in the cache when no observer is set.
 - The dispatch and the job share a trace on the database and Redis drivers.
+
+## What changed
+
+- Done in the commit `feat(otel): trace the cache and link jobs to their request`.
+- `queue.Propagator.Optional` was needed: the values of plan 003 are mandatory, and a trace context must not be.
+- The job continues the trace of its dispatch instead of holding a span link.
+- The Redis driver stores the whole message, so it carries the trace context; it was checked by reading the code, not against a server.

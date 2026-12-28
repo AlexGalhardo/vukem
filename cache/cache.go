@@ -10,7 +10,8 @@
 // Increment and distributed locks ([Cache.NewLock]); [Get], [Pull], [Add],
 // [Remember] and [Flexible] (stale while revalidate) encode and decode typed
 // values. Apps get one from app.Cache(),
-// configured by CACHE_STORE.
+// configured by CACHE_STORE. An [Observer] ([Cache.AddObserver]) is told of
+// every operation, for tracing and metrics.
 //
 // See https://github.com/AlexGalhardo/vukem/blob/main/docs/subsystems.md#cache.
 package cache
@@ -23,6 +24,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -66,6 +68,8 @@ type Cache struct {
 	refreshes sync.WaitGroup
 	closed    bool
 	log       *slog.Logger
+
+	obs atomic.Pointer[[]Observer]
 }
 
 // New returns a Cache; prefix namespaces keys ("app:").
@@ -84,16 +88,19 @@ func (c *Cache) key(k string) string { return c.prefix + k }
 
 // Get reads key into T; ok is false when the key is missing or expired.
 func Get[T any](ctx context.Context, c *Cache, key string) (v T, ok bool, err error) {
-	b, ok, err := c.store.Get(ctx, c.key(key))
+	b, ok, err := c.get(ctx, key, c.key(key))
 	if err != nil || !ok {
 		return v, false, err
 	}
 
-	if err := json.Unmarshal(b, &v); err != nil {
-		return v, false, fmt.Errorf("cache: decode %s: %w", key, err)
+	// Decoded apart from v, whose address would otherwise escape and cost a
+	// miss an allocation.
+	var out T
+	if err := json.Unmarshal(b, &out); err != nil {
+		return out, false, fmt.Errorf("cache: decode %s: %w", key, err)
 	}
 
-	return v, true, nil
+	return out, true, nil
 }
 
 // Add stores v under key for ttl only when key is absent (or expired) and
@@ -107,7 +114,11 @@ func Add[T any](ctx context.Context, c *Cache, key string, v T, ttl time.Duratio
 		return false, fmt.Errorf("cache: encode %s: %w", key, err)
 	}
 
-	return c.store.Add(ctx, c.key(key), b, ttl)
+	t := c.begin()
+	added, err := c.store.Add(ctx, c.key(key), b, ttl)
+	c.end(ctx, t, Event{Op: OpAdd, Key: key, Err: err})
+
+	return added, err
 }
 
 // Pull reads key like [Get], then deletes it. It is not an atomic claim:
@@ -133,7 +144,7 @@ func (c *Cache) Put(ctx context.Context, key string, v any, ttl time.Duration) e
 		return fmt.Errorf("cache: encode %s: %w", key, err)
 	}
 
-	return c.store.Set(ctx, c.key(key), b, ttl)
+	return c.set(ctx, key, c.key(key), b, ttl)
 }
 
 // Forget deletes keys, with what [Flexible] stored under them.
@@ -143,7 +154,16 @@ func (c *Cache) Forget(ctx context.Context, keys ...string) error {
 		full = append(full, c.key(k), c.key(k+flexibleSuffix))
 	}
 
-	return c.store.Delete(ctx, full...)
+	var only string
+	if len(keys) == 1 {
+		only = keys[0]
+	}
+
+	t := c.begin()
+	err := c.store.Delete(ctx, full...)
+	c.end(ctx, t, Event{Op: OpForget, Key: only, Err: err})
+
+	return err
 }
 
 // ForgetPrefix deletes every key that starts with prefix, such as
@@ -161,15 +181,29 @@ func (c *Cache) ForgetPrefix(ctx context.Context, prefix string) error {
 		return ErrPrefixUnsupported
 	}
 
-	return pd.DeletePrefix(ctx, c.key(prefix))
+	t := c.begin()
+	err := pd.DeletePrefix(ctx, c.key(prefix))
+	c.end(ctx, t, Event{Op: OpForgetPrefix, Key: prefix, Err: err})
+
+	return err
 }
 
 // Flush deletes everything in the store.
-func (c *Cache) Flush(ctx context.Context) error { return c.store.Flush(ctx) }
+func (c *Cache) Flush(ctx context.Context) error {
+	t := c.begin()
+	err := c.store.Flush(ctx)
+	c.end(ctx, t, Event{Op: OpFlush, Err: err})
+
+	return err
+}
 
 // Increment adds delta to the integer at key (counters, rate limits).
 func (c *Cache) Increment(ctx context.Context, key string, delta int64, ttl time.Duration) (int64, error) {
-	return c.store.Increment(ctx, c.key(key), delta, ttl)
+	t := c.begin()
+	n, err := c.store.Increment(ctx, c.key(key), delta, ttl)
+	c.end(ctx, t, Event{Op: OpIncrement, Key: key, Err: err})
+
+	return n, err
 }
 
 var errRememberPanicked = errors.New("cache: Remember callback panicked")
@@ -204,7 +238,7 @@ func Remember[T any](ctx context.Context, c *Cache, key string, ttl time.Duratio
 			}
 
 			// The value is still good: the cache failure is only the leader's.
-			return v, b, c.store.Set(ctx, c.key(key), b, ttl)
+			return v, b, c.set(ctx, key, c.key(key), b, ttl)
 		})
 }
 

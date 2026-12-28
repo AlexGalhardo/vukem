@@ -400,6 +400,15 @@ The database driver stores them in the `meta` column of the jobs tables:
 
 **A job never runs without its values.** A job dispatched with them has an id ending in `+v`. If the values are lost on the way, the job fails for good with `queue.ErrValuesLost`, and `queue:retry` leaves it in the failed jobs while it re-queues the others.
 
+**Best-effort values.** Set `Optional: true` on a value the job can run without, such as a trace context:
+
+- it never adds the `+v` mark, so losing it does not fail the job;
+- it is left out when the table has no `meta` column, or when it would pass `queue.MaxMetaBytes`;
+- it cannot also `Scope`, and no key may start with `~`, which marks these values in the stored job;
+- a `queue.Observer` sees it in the context of `JobProcessed` and `JobFailed`, so its `Inject` must be cheap and free of side effects.
+
+[`otel.TracePropagator()`](/docs/digging-deeper/opentelemetry#a-job-continues-the-trace-of-its-request) is one.
+
 **Unique jobs per tenant.** Set `Scope: true` on a value that separates jobs, such as a tenant. `queue.Unique("report")` is then one job per tenant. Leave it `false` for a request id, which would make every dispatch unique.
 
 **Work that spans several jobs.** A process that stores work and queues its next job later must not take the values of whoever wakes it. Take them once, store them, and dispatch with them:

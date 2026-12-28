@@ -595,7 +595,7 @@ func stamp(m *Message, h handler, meta map[string]string, scope []string, opts [
 		}
 	}
 
-	if len(meta) > 0 && (!keyed || len(scope) > 0) {
+	if required(meta) && (!keyed || len(scope) > 0) {
 		m.ID = markValues(m.ID)
 	}
 }

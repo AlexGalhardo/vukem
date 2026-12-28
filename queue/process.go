@@ -119,9 +119,10 @@ func (q *Queue) process(runCtx, ctx context.Context, m *Message, interrupted fun
 	}
 
 	took := time.Since(start)
+	observed := q.observerContext(ctx, d.job.Meta)
 
 	if err == nil {
-		q.observe(ctx, &d.job, JobProcessed, took, nil, false)
+		q.observe(observed, &d.job, JobProcessed, took, nil, false)
 		return q.succeed(ctx, d, settleTimeout)
 	}
 
@@ -145,7 +146,7 @@ func (q *Queue) process(runCtx, ctx context.Context, m *Message, interrupted fun
 
 	// A free interruption is not the job's last attempt even when its
 	// number is already past the limit: the attempt is given back.
-	q.observe(ctx, &d.job, JobFailed, took, err, permanent || (!free && !waiting && exhausted))
+	q.observe(observed, &d.job, JobFailed, took, err, permanent || (!free && !waiting && exhausted))
 
 	m.LastError = err.Error()
 	if held {
