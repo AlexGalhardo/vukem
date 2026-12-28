@@ -1,6 +1,6 @@
 module github.com/AlexGalhardo/vukem/drivers/mongo
 
-go 1.27.4
+go 1.27.5
 
 require go.mongodb.org/mongo-driver/v2 v2.9.2
 
