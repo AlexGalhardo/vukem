@@ -27,6 +27,9 @@ type Capabilities struct {
 	// AlterConstraints reports ADD/DROP CHECK and ADD FOREIGN KEY on an
 	// existing table.
 	AlterConstraints bool
+	// WindowFunctions reports ROW_NUMBER() OVER (PARTITION BY ...), which
+	// orm.Query.LimitPer needs.
+	WindowFunctions bool
 }
 
 // Capable is implemented by dialects that describe themselves.
@@ -54,7 +57,7 @@ func MustCapabilities(d Dialect) Capabilities {
 func (sqliteDialect) Capabilities() Capabilities {
 	return Capabilities{
 		Family: "sqlite", Returning: true, MaxParams: 32766, LimitForOffset: "-1",
-		TransactionalDDL: true, PartialIndexes: true,
+		TransactionalDDL: true, PartialIndexes: true, WindowFunctions: true,
 	}
 }
 
@@ -63,7 +66,7 @@ func (postgresDialect) Capabilities() Capabilities {
 	return Capabilities{
 		Family: "postgres", Returning: true, MaxParams: 65535, RowLocks: true, ILike: true,
 		TransactionalDDL: true, AdvisoryLock: "postgres", PartialIndexes: true, IndexMethods: true,
-		AlterConstraints: true,
+		AlterConstraints: true, WindowFunctions: true,
 	}
 }
 
@@ -71,6 +74,6 @@ func (postgresDialect) Capabilities() Capabilities {
 func (mysqlDialect) Capabilities() Capabilities {
 	return Capabilities{
 		Family: "mysql", MaxParams: 65535, RowLocks: true, LimitForOffset: "18446744073709551615",
-		AdvisoryLock: "mysql", AlterConstraints: true,
+		AdvisoryLock: "mysql", AlterConstraints: true, WindowFunctions: true,
 	}
 }

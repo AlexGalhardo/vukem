@@ -58,6 +58,8 @@ type Query[T any] struct {
 	// maxPerPage bounds Paginate and CursorPaginate; 0 means
 	// DefaultMaxPerPage.
 	maxPerPage int
+	eager      bool // the restriction query of a WithWhere
+	limitPer   int  // LimitPer, on an eager query only
 	err        error
 
 	joins    []join   // InnerJoin/LeftJoin, in call order
@@ -1163,6 +1165,14 @@ func (q Query[T]) Paginate(ctx context.Context, page, perPage int) (Page[T], err
 // columns are scanned as ciphertext and opened with ex's encrypter; on
 // SQLite, time fields also accept text timestamps.
 func (m *meta) scanner(rows *sql.Rows, ex database.Executor) (func(*sql.Rows, reflect.Value) error, error) {
+	return m.scannerWith(rows, ex, nil)
+}
+
+// scannerWith is scanner with destinations for result columns that are not
+// the model's, by name.
+func (m *meta) scannerWith(
+	rows *sql.Rows, ex database.Executor, others map[string]any,
+) (func(*sql.Rows, reflect.Value) error, error) {
 	cols, err := rows.Columns()
 	if err != nil {
 		return nil, fmt.Errorf("orm: columns %s: %w", m.table, err)
@@ -1198,6 +1208,9 @@ func (m *meta) scanner(rows *sql.Rows, ex database.Executor) (func(*sql.Rows, re
 			switch {
 			case index == nil:
 				dest[i] = ignored
+				if other, ok := others[cols[i]]; ok {
+					dest[i] = other
+				}
 			case encrypted[i]:
 				dest[i] = &tokens[i]
 			case times[i]:
