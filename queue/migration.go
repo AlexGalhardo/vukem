@@ -10,8 +10,12 @@ import (
 // framework's own migration in vukem migrate:status.
 const MigrationID = "20261018000000_vukem_create_queue_tables"
 
-// Migrations returns the migration that creates the queue tables named by
-// o, so an app can manage them with vukem migrate instead of leaving them
+// MetaMigrationID is the id of the migration that adds the meta column of
+// propagated values (see [Propagator]).
+const MetaMigrationID = "20261228000000_vukem_add_queue_meta"
+
+// Migrations returns the migrations that create the queue tables named by
+// o and add what later releases need, so an app can manage them with vukem migrate instead of leaving them
 // to the boot-time CreateTables:
 //
 //	vukem.WithMigrations(slices.Concat(
@@ -19,11 +23,12 @@ const MigrationID = "20261018000000_vukem_create_queue_tables"
 //		migrations.All(),
 //	))
 //
-// The migration runs the same statements as CreateTables, which stays as
-// the fallback for apps that do not register it. On a database where the
-// tables already exist (the driver created them before the app opted in)
-// the migration records itself and changes nothing, so an upgrade never
-// fails on a conflicting CREATE TABLE; Down drops both tables.
+// The migrations run the same statements as CreateTables, which stays as
+// the fallback for apps that do not register them. On a database where the
+// tables or columns already exist (the driver created them before the app
+// opted in) a migration records itself and changes nothing, so an upgrade
+// never fails on a conflicting statement; rolling back the first drops both
+// tables.
 func Migrations(o DatabaseOptions) []schema.Migration {
 	jobs, failed := tableNames(o)
 
@@ -63,5 +68,43 @@ func Migrations(o DatabaseOptions) []schema.Migration {
 
 			return s.DropIfExists(jobs)
 		},
-	}}
+	}, metaMigration(jobs, failed)}
+}
+
+// metaMigration adds the meta column to the tables that miss it.
+func metaMigration(jobs, failed string) schema.Migration {
+	each := func(s *schema.Schema, present bool, stmt string) error {
+		if err := checkTables(jobs, failed); err != nil {
+			return err
+		}
+
+		for _, table := range []string{jobs, failed} {
+			has, err := s.HasColumn(table, "meta")
+			if err != nil {
+				return fmt.Errorf("queue: look for the meta column of %s: %w", table, err)
+			}
+
+			// HasColumn is false while recording, which has to list the statements.
+			if has != present && !s.Recording() {
+				continue
+			}
+
+			if err := s.Raw(render(s.SQLDialect(), table, table, stmt)); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	}
+
+	return schema.Migration{
+		ID:       MetaMigrationID,
+		AnyOrder: true,
+		Up: func(s *schema.Schema) error {
+			return each(s, false, `ALTER TABLE {j} ADD COLUMN `+metaColumn)
+		},
+		Down: func(s *schema.Schema) error {
+			return each(s, true, `ALTER TABLE {j} DROP COLUMN meta`)
+		},
+	}
 }

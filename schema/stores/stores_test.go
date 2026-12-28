@@ -67,7 +67,9 @@ func TestMigrationsAreTheStoreMigrations(t *testing.T) {
 		got = append(got, m.ID)
 	}
 
-	want := []string{queue.MigrationID, session.MigrationID, cache.MigrationID, webhook.MigrationID}
+	want := []string{
+		queue.MigrationID, queue.MetaMigrationID, session.MigrationID, cache.MigrationID, webhook.MigrationID,
+	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("Migrations() ids (-want +got):\n%s", diff)
 	}
@@ -117,8 +119,8 @@ func TestMigrateCreatesEveryTable(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(ran) != 4 {
-		t.Fatalf("Up() ran %d migrations, want 4", len(ran))
+	if len(ran) != 5 {
+		t.Fatalf("Up() ran %d migrations, want 5", len(ran))
 	}
 
 	want := []string{"cache", "failed_jobs", "jobs", "migrations", "sessions", "webhook_deliveries"}

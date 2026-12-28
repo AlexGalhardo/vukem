@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 	"sync"
@@ -203,7 +204,13 @@ func (d *Database) CreateTables(ctx context.Context) error {
 		}
 	}
 
-	return d.ensureSeq(ctx, dl)
+	if err := d.ensureSeq(ctx, dl); err != nil {
+		return err
+	}
+
+	d.ensureOptional(ctx, dl)
+
+	return nil
 }
 
 // ensureSeq adds the seq column to a jobs table created before it existed.
@@ -260,7 +267,9 @@ func unknownColumn(err error) bool {
 
 	msg := err.Error()
 
-	return strings.Contains(msg, "no such column") || strings.Contains(msg, "Error 1054")
+	// SQLite words an unknown column of an INSERT differently.
+	return strings.Contains(msg, "no such column") || strings.Contains(msg, "has no column named") ||
+		strings.Contains(msg, "Error 1054")
 }
 
 // mysqlTableDDL uses binary keys (exact, case-sensitive ids), keeps the
@@ -300,7 +309,10 @@ func (d *Database) Push(ctx context.Context, m *Message) error { return d.PushTx
 // commits (Queue.DispatchTx).
 func (d *Database) PushTx(ctx context.Context, ex database.Executor, m *Message) error {
 	unique := strings.HasPrefix(m.ID, "u:")
-	stmt := `INSERT INTO {j} (` + jobColumns + `, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	stmt, args, err := insertJob("{j}", m, "seq", d.nextSeq())
+	if err != nil {
+		return err
+	}
 
 	// A unique job has a stable id: the primary key refuses a second copy and the clash is not an error to the
 	// caller. Only the id clash is ignored: MySQL's INSERT IGNORE would also turn a truncated queue name or a NOT NULL
@@ -313,21 +325,11 @@ func (d *Database) PushTx(ctx context.Context, ex database.Executor, m *Message)
 		}
 	}
 
-	res, err := ex.ExecContext(
-		ctx,
-		d.q(ex.Dialect(), stmt),
-		m.ID,
-		m.Queue,
-		m.Kind,
-		string(m.Payload),
-		m.Attempts,
-		m.MaxRetries,
-		m.Timeout.Milliseconds(),
-		ms(m.AvailableAt),
-		ms(m.CreatedAt),
-		m.LastError,
-		d.nextSeq(),
-	)
+	res, err := ex.ExecContext(ctx, d.q(ex.Dialect(), stmt), args...)
+	if err != nil && len(m.Meta) > 0 && unknownColumn(err) {
+		return fmt.Errorf("%w: %w", ErrNoMetaColumn, err)
+	}
+
 	if err != nil || !unique {
 		return err
 	}
@@ -356,12 +358,12 @@ func (d *Database) Pop(ctx context.Context, queues []string) (*Message, error) {
 		SELECT id FROM {j} WHERE queue = ? AND available_at <= ?
 			AND (reserved_at = 0 OR reserved_at + timeout_ms + ? <= ?)
 		`+popOrder+` LIMIT 1`+lock+`)
-		RETURNING `+jobColumns)
+		RETURNING *`)
 
 	now := ms(d.clock())
 
 	for _, name := range queues {
-		m, err := scanMessage(d.db.QueryRowContext(ctx, stmt, now, name, now, d.grace.Milliseconds(), now))
+		m, err := queryJob(ctx, d.db.QueryWriteContext, stmt, now, name, now, d.grace.Milliseconds(), now)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -382,7 +384,7 @@ func (d *Database) Pop(ctx context.Context, queues []string) (*Message, error) {
 // cannot UPDATE a table it selects from in a subquery, so the row is
 // locked with SKIP LOCKED (MySQL 8, MariaDB 10.6+) and then updated.
 func (d *Database) popMySQL(ctx context.Context, dl database.Dialect, queues []string) (*Message, error) {
-	sel := d.q(dl, `SELECT `+jobColumns+` FROM {j} WHERE queue = ? AND available_at <= ?
+	sel := d.q(dl, `SELECT * FROM {j} WHERE queue = ? AND available_at <= ?
 			AND (reserved_at = 0 OR reserved_at + timeout_ms + ? <= ?)
 		`+popOrder+` LIMIT 1 FOR UPDATE SKIP LOCKED`)
 	upd := d.q(dl, `UPDATE {j} SET reserved_at = ? WHERE id = ?`)
@@ -395,7 +397,7 @@ func (d *Database) popMySQL(ctx context.Context, dl database.Dialect, queues []s
 		err := d.db.Tx(ctx, func(tx *database.Tx) error {
 			var err error
 
-			m, err = scanMessage(tx.QueryRowContext(ctx, sel, name, now, d.grace.Milliseconds(), now))
+			m, err = queryJob(ctx, tx.QueryContext, sel, name, now, d.grace.Milliseconds(), now)
 			if err != nil {
 				return err
 			}
@@ -420,28 +422,43 @@ func (d *Database) popMySQL(ctx context.Context, dl database.Dialect, queues []s
 	return nil, nil
 }
 
-type scanner interface{ Scan(dest ...any) error }
-
-func scanMessage(row scanner, extra ...any) (*Message, error) {
-	var (
-		m                    Message
-		payload              string
-		timeout, avail, made int64
-	)
-
-	dest := append([]any{
-		&m.ID, &m.Queue, &m.Kind, &payload, &m.Attempts, &m.MaxRetries, &timeout, &avail, &made, &m.LastError,
-	}, extra...)
-
-	if err := row.Scan(dest...); err != nil {
-		return nil, err
+// insertJob returns the INSERT of m into table, plus one more column. The meta column is named only when the job
+// has values to keep, so a table without it takes every other job.
+func insertJob(table string, m *Message, extra string, value any) (string, []any, error) {
+	columns := jobColumns + ", " + extra
+	args := []any{
+		m.ID, m.Queue, m.Kind, string(m.Payload), m.Attempts, m.MaxRetries, m.Timeout.Milliseconds(),
+		ms(m.AvailableAt), ms(m.CreatedAt), m.LastError, value,
 	}
 
-	m.Payload = []byte(payload)
-	m.Timeout = time.Duration(timeout) * time.Millisecond
-	m.AvailableAt, m.CreatedAt = fromMS(avail), fromMS(made)
+	if len(m.Meta) > 0 {
+		meta, err := encodeMeta(m.Meta)
+		if err != nil {
+			return "", nil, err
+		}
 
-	return &m, nil
+		columns += ", meta"
+
+		args = append(args, meta)
+	}
+
+	marks := strings.TrimSuffix(strings.Repeat("?, ", len(args)), ", ")
+
+	return "INSERT INTO " + table + " (" + columns + ") VALUES (" + marks + ")", args, nil
+}
+
+// carried returns the optional columns both tables have, for moving a failed job back.
+func (d *Database) carried(ctx context.Context) (string, error) {
+	dl := d.db.Dialect()
+
+	for _, table := range []string{"{j}", "{f}"} {
+		ok, err := d.hasColumn(ctx, dl, table, "meta")
+		if err != nil || !ok {
+			return "", err
+		}
+	}
+
+	return ", meta", nil
 }
 
 // ErrReservationLost is returned by Ack, Release and Fail when the job's
@@ -493,6 +510,21 @@ func (d *Database) Release(ctx context.Context, m *Message) error {
 func (d *Database) Fail(ctx context.Context, m *Message) error {
 	where, args := d.owns(m)
 
+	err := d.fail(ctx, m, where, args)
+	if err != nil && len(m.Meta) > 0 && unknownColumn(err) {
+		// Only the failed table misses the column: keeping the job matters more than its values.
+		slog.WarnContext(ctx, "queue: the failed jobs table has no meta column; run the queue migration",
+			"job", m.Kind, "id", m.ID)
+
+		bare := *m
+		bare.Meta = nil
+		err = d.fail(ctx, &bare, where, args)
+	}
+
+	return err
+}
+
+func (d *Database) fail(ctx context.Context, m *Message, where string, args []any) error {
 	return d.db.Tx(ctx, func(tx *database.Tx) error {
 		// Delete first: if the reservation was lost, nothing is copied.
 		if err := settled(tx.ExecContext(ctx, d.q(tx.Dialect(), `DELETE FROM {j}`+where), args...)); err != nil {
@@ -505,10 +537,12 @@ func (d *Database) Fail(ctx context.Context, m *Message) error {
 			return err
 		}
 
-		_, err := tx.ExecContext(ctx, d.q(tx.Dialect(), `INSERT INTO {f} (`+jobColumns+`, failed_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-			m.ID, m.Queue, m.Kind, string(m.Payload), m.Attempts, m.MaxRetries, m.Timeout.Milliseconds(),
-			ms(m.AvailableAt), ms(m.CreatedAt), m.LastError, ms(d.clock()))
+		stmt, args, err := insertJob("{f}", m, "failed_at", ms(d.clock()))
+		if err != nil {
+			return err
+		}
+
+		_, err = tx.ExecContext(ctx, d.q(tx.Dialect(), stmt), args...)
 
 		return err
 	})
@@ -522,7 +556,7 @@ func (d *Database) Failed(ctx context.Context) ([]FailedJob, error) {
 // FailedPage implements FailedPager: at most limit failed jobs, newest
 // first; limit < 1 lists all of them.
 func (d *Database) FailedPage(ctx context.Context, limit int) ([]FailedJob, error) {
-	sqlText := `SELECT ` + jobColumns + `, failed_at FROM {f} ORDER BY failed_at DESC, id`
+	sqlText := `SELECT * FROM {f} ORDER BY failed_at DESC, id`
 
 	var args []any
 
@@ -543,7 +577,7 @@ func (d *Database) FailedPage(ctx context.Context, limit int) ([]FailedJob, erro
 	for rows.Next() {
 		var at int64
 
-		m, err := scanMessage(rows, &at)
+		m, err := scanRow(rows, &at)
 		if err != nil {
 			return nil, err
 		}
@@ -560,7 +594,12 @@ func (d *Database) FailedPage(ctx context.Context, limit int) ([]FailedJob, erro
 func (d *Database) Retry(ctx context.Context, ids ...string) (int, error) {
 	n := 0
 
-	err := d.db.Tx(ctx, func(tx *database.Tx) error {
+	columns, err := d.carried(ctx)
+	if err != nil {
+		return 0, err
+	}
+
+	err = d.db.Tx(ctx, func(tx *database.Tx) error {
 		where, args := idFilter(ids)
 		now := ms(d.clock())
 
@@ -574,8 +613,9 @@ func (d *Database) Retry(ctx context.Context, ids ...string) (int, error) {
 			cond = where + " AND"
 		}
 
-		res, err := tx.ExecContext(ctx, d.q(tx.Dialect(), `INSERT INTO {j} (`+jobColumns+`, seq)
-			SELECT id, queue, kind, payload, 0, max_retries, timeout_ms, ?, created_at, last_error, ? FROM {f}`+cond+
+		res, err := tx.ExecContext(ctx, d.q(tx.Dialect(), `INSERT INTO {j} (`+jobColumns+columns+`, seq)
+			SELECT id, queue, kind, payload, 0, max_retries, timeout_ms, ?, created_at, last_error`+columns+
+			`, ? FROM {f}`+cond+
 			` id NOT IN (SELECT id FROM {j} WHERE id LIKE 'u:%')`),
 			append([]any{now, d.nextSeq()}, args...)...)
 		if err != nil {

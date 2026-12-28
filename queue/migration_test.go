@@ -95,8 +95,8 @@ func TestMigrationAdoptsBootCreatedTables(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(st) != 1 || !st[0].Ran || st[0].Changed {
-		t.Fatalf("Status() = %+v, want one applied, unchanged migration", st)
+	if len(st) != 2 || !st[0].Ran || st[0].Changed || !st[1].Ran || st[1].Changed {
+		t.Fatalf("Status() = %+v, want two applied, unchanged migrations", st)
 	}
 }
 

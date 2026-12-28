@@ -17,8 +17,8 @@ func TestMigrationMatchesCreateTablesDDL(t *testing.T) {
 	t.Parallel()
 
 	migs := Migrations(DatabaseOptions{})
-	if len(migs) != 1 {
-		t.Fatalf("Migrations() = %d migrations, want 1", len(migs))
+	if len(migs) != 2 {
+		t.Fatalf("Migrations() = %d migrations, want 2", len(migs))
 	}
 
 	for _, dl := range []database.Dialect{database.SQLite, database.Postgres, database.MySQL} {
@@ -30,6 +30,19 @@ func TestMigrationMatchesCreateTablesDDL(t *testing.T) {
 		want := tableDDL(dl, DefaultTable, DefaultFailedTable)
 		if diff := cmp.Diff(want, got); diff != "" {
 			t.Errorf("%s: migration SQL differs from CreateTables (-CreateTables +migration):\n%s", dl.Name(), diff)
+		}
+
+		added, err := schema.Record(dl, migs[1].Up)
+		if err != nil {
+			t.Fatalf("Record(%s) = %v", dl.Name(), err)
+		}
+
+		want = []string{
+			"ALTER TABLE " + dl.Quote(DefaultTable) + " ADD COLUMN meta TEXT",
+			"ALTER TABLE " + dl.Quote(DefaultFailedTable) + " ADD COLUMN meta TEXT",
+		}
+		if diff := cmp.Diff(want, added); diff != "" {
+			t.Errorf("%s: meta migration SQL (-want +got):\n%s", dl.Name(), diff)
 		}
 	}
 }

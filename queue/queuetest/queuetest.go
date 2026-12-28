@@ -311,6 +311,10 @@ func Run(t *testing.T, d queue.Driver, o Options) {
 		testRetryAfter(t, d, o, now)
 	})
 
+	t.Run("MetaIsKept", func(t *testing.T) {
+		testMeta(t, d)
+	})
+
 	// A driver is a queue.Uniquer or it refuses Unique; either way it never stores a duplicate silently.
 	t.Run("UniqueJobs", func(t *testing.T) {
 		before := pending(t)

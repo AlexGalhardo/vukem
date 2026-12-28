@@ -320,7 +320,9 @@ type App struct {
 	queueDriver queue.Driver
 	// queueWork overrides the QUEUE_* worker settings of the queue runner
 	// inside serve (WithQueueWork).
-	queueWork  queue.WorkOptions
+	queueWork queue.WorkOptions
+	// jobValues are the context values jobs carry (WithQueuePropagator).
+	jobValues  []queue.Propagator
 	cacheStore cache.Store
 	// Built on first use of Queue() / Cache() (WithQueueDriverFunc,
 	// WithCacheStoreFunc).
@@ -453,6 +455,7 @@ type options struct {
 	jobFuncs       []func(*App) []queue.Registration
 	queueDriver    queue.Driver
 	queueWork      queue.WorkOptions
+	jobValues      []queue.Propagator
 	cacheStore     cache.Store
 	sessionStore   session.Store
 	queueFunc      func(*App) (queue.Driver, error)
@@ -594,6 +597,7 @@ func New(opts ...Option) (*App, error) {
 		jobFuncs:       o.jobFuncs,
 		queueDriver:    o.queueDriver,
 		queueWork:      o.queueWork,
+		jobValues:      o.jobValues,
 		cacheStore:     o.cacheStore,
 		sessStore:      o.sessionStore,
 

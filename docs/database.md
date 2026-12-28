@@ -581,8 +581,8 @@ Five tables belong to vukem's own database-backed stores, not to the app. Check 
 
 | Table | Owner | Rename with | Migration id |
 | --- | --- | --- | --- |
-| `jobs` | database queue (`QUEUE_CONNECTION=database`) | `QUEUE_TABLE` | `20261018000000_vukem_create_queue_tables` |
-| `failed_jobs` | database queue | `QUEUE_FAILED_TABLE` | same migration |
+| `jobs` | database queue (`QUEUE_CONNECTION=database`) | `QUEUE_TABLE` | `20261018000000_vukem_create_queue_tables`, `20261228000000_vukem_add_queue_meta` |
+| `failed_jobs` | database queue | `QUEUE_FAILED_TABLE` | same migrations |
 | `sessions` | database session store (`SESSION_DRIVER=database`) | `session.WithTable` | `20261018000001_vukem_create_sessions_table` |
 | `cache` | database cache store (`CACHE_STORE=database`) | `CACHE_TABLE` | `20261018000002_vukem_create_cache_table` |
 | `webhook_deliveries` | `webhook.SQLDeliveryLog` | the `table` argument of `webhook.NewSQLDeliveryLog` | `20261018000003_vukem_create_webhook_deliveries_table` |

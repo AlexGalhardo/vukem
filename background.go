@@ -57,6 +57,26 @@ func WithQueueDriverFunc(fn func(app *App) (queue.Driver, error)) Option {
 	return func(o *options) error { o.queueFunc, o.queueDriver = fn, nil; return nil }
 }
 
+// WithQueuePropagator registers values that travel from the context of a
+// dispatch to the context of the job, such as a tenant (see
+// queue.Propagator). Nothing travels without it, and no secret may: the
+// values are stored in clear with the job. A key registered twice is an
+// app.Queue() error.
+//
+//	vukem.WithQueuePropagator(queue.Propagator{
+//		Key: "tenant",
+//		Extract: func(ctx context.Context) (string, bool) {
+//			id, ok := tenancy.From(ctx)
+//			return string(id), ok
+//		},
+//		Inject: func(ctx context.Context, v string) context.Context {
+//			return tenancy.With(ctx, tenancy.ID(v))
+//		},
+//	})
+func WithQueuePropagator(p ...queue.Propagator) Option {
+	return func(o *options) error { o.jobValues = append(o.jobValues, p...); return nil }
+}
+
 // WithQueueWork sets the worker options of the queue runner that serve
 // starts (QUEUE_IN_SERVE), in code instead of QUEUE_NAMES, QUEUE_CONCURRENCY
 // and QUEUE_LIMITS. A field that is set replaces the value from the
@@ -213,6 +233,11 @@ func (a *App) Queue() (*queue.Queue, error) {
 
 		q := queue.New(d, a.Log)
 		q.SetClock(a.now)
+
+		if err := q.Propagate(a.jobValues...); err != nil {
+			a.queueErr = err
+			return
+		}
 
 		for _, obs := range a.jobObservers() {
 			q.AddObserver(obs)
