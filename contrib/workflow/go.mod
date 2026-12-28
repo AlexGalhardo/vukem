@@ -3,7 +3,7 @@ module github.com/AlexGalhardo/vukem/contrib/workflow
 go 1.27.5
 
 require (
-	github.com/AlexGalhardo/vukem v0.49.0
+	github.com/AlexGalhardo/vukem v0.49.1-0.20261228193756-004aafa544ca
 	github.com/google/go-cmp v0.7.0
 )
 
