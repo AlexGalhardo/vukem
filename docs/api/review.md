@@ -211,3 +211,4 @@ Exported identifiers added after the inventory above, each additive under the [s
 | `queue` | `Chain`, `JobChain`, `Queue.DispatchChain`, `Queue.DispatchChainTx`, `Chainer`, `Failure`, `FailureFrom`, `ErrChainUnsupported`, `ErrEmptyChain`, `ErrChainOption` | Jobs that run one after another |
 | `queue` | `Debounce`, `Debouncer`, `ErrDebounceUnsupported`, `ErrDebounceOption` | One run for a burst of dispatches |
 | `vukem` | `App.Background`, `App.WaitBackground`, `BackgroundConfig`, `ErrBackgroundFull`, `ErrBackgroundClosed` | Bounded work after the response, drained at shutdown |
+| `mail` | `Failover`, `FailoverTransport`, `FailoverTransport.SetLogger` | Failover across mail transports on pre-acceptance errors |

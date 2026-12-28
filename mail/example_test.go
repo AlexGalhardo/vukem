@@ -3,6 +3,7 @@ package mail_test
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/AlexGalhardo/vukem/mail"
 )
@@ -31,4 +32,25 @@ func Example() {
 		fmt.Println(msgs[i].From, "|", msgs[i].Subject, "|", msgs[i].Text)
 	}
 	// Output: "Shop" <hello@shop.test> | Welcome! | Thanks for signing up.
+}
+
+type unavailableTransport struct{}
+
+func (unavailableTransport) Send(context.Context, *mail.Message) error {
+	return &mail.ResendError{Status: 503, Name: "unavailable", Message: "provider down"}
+}
+
+func ExampleFailover() {
+	backup := mail.NewArray()
+	transport := mail.Failover(unavailableTransport{}, backup)
+	transport.SetLogger(slog.New(slog.DiscardHandler))
+
+	m := mail.New(transport, "Shop <hello@shop.test>", nil)
+	if err := m.Send(context.Background(), Welcome{Email: "ada@example.com"}); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	fmt.Println(len(backup.Sent()))
+	// Output: 1
 }

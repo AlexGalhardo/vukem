@@ -114,6 +114,8 @@ err = mailer.Send(ctx, Welcome{User: u})
 | `log` | logs recipients and subject (bodies at debug) | default outside production |
 | `array` | in-memory (tests) | default in `vukemtest` |
 
+`mail.Failover(primary, backups...)` wraps multiple transports (wire with `vukem.WithMailTransport`). It moves to the next transport only when the error proves nothing was sent (refused connection, DNS failure, HTTP 429/5xx, SMTP connect failure or explicit 4xx reply); rejected messages (4xx, SMTP 5xx) and ambiguous network failures after the body went on the wire return without switching so mail is never sent twice. Each switch logs transport names, attempt, message id and a redacted reason — never message content or addresses (`TestSecurity_A09_FailoverLogRedactsMessageContent`). When all attempted transports fail, the error joins every cause (`errors.Join`).
+
 `MAIL_FROM` sets the default sender and `MAIL_REPLY_TO` the default Reply-To (used when the envelope sets none). Production must set `MAIL_MAILER` explicitly; a missing or unknown value is an error, never silent loss of mail. An explicit `MAIL_MAILER` that cannot work (`resend` without `RESEND_API_KEY`, `mailtrap` without `MAILTRAP_API_TOKEN` or with a negative `MAILTRAP_INBOX_ID`, an unknown name) fails `app.Boot`, so `serve`, workers and commands stop at startup instead of at the first email. `WithMailTransport` skips the check.
 
 An **unset** `MAIL_MAILER` in production is refused where mail is actually sent:

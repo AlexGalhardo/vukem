@@ -529,6 +529,30 @@ How the message maps to the API:
 
 `array` keeps every message in memory. `vukemtest` sets `MAIL_MAILER=array` for you; see [Testing](#testing).
 
+### Failover between transports
+
+`mail.Failover(primary, backups...)` returns a `*mail.FailoverTransport` that tries `primary` first and moves to each backup in order when a provider is down. Wire it in `bootstrap/app.go` with `vukem.WithMailTransport`:
+
+```go title="bootstrap/app.go"
+primary := mail.NewResend(mail.ResendConfig{APIKey: resendKey})
+backup := mail.NewMailtrap(mail.MailtrapConfig{APIToken: mailtrapToken})
+
+failover := mail.Failover(primary, backup)
+// Optional: set the app logger to record each switch.
+failover.SetLogger(logger)
+
+app, err := vukem.New(
+	vukem.WithMailTransport(failover),
+)
+```
+
+Failover is strict about never sending the same message twice:
+
+- **Fails over:** refused connections, DNS errors, HTTP `429` and `5xx` responses from Resend or Mailtrap, SMTP connect/STARTTLS failures, and explicit SMTP `4xx` replies before acceptance.
+- **Does not fail over:** rejected messages (HTTP `4xx`, invalid addresses, bad tags, SMTP `5xx` replies), cancelled contexts, SMTP errors after `250 OK`, and ambiguous timeouts or connection drops after the request or `DATA` body went on the wire.
+- **Joined errors:** when every attempted transport fails, `Send` returns `errors.Join` of all causes, so `errors.Is` and `errors.As` match each transport's error.
+- **Safe switch logs:** every switch is logged at `WARN` with the transport names, attempt number, `message_id` and a short error code — never the subject, body, headers, tags or recipient addresses.
+
 ### Your own transport
 
 Any type with `Send(ctx, *mail.Message) error` is a transport. Pass it with `vukem.WithMailTransport` and it replaces whatever `MAIL_MAILER` chose:

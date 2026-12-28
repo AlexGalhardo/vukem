@@ -18,7 +18,7 @@ These 23 plans bring to Vukem what Laravel Go v0.7.0 does better, from a compari
 | [008](008-task-package.md) | `task`: concurrent work with cancellation | Core | S | none | done |
 | [009](009-ticks.md) | Ticks: repeated work inside the process | Core | S | none | done |
 | [010](010-cache-flexible.md) | Cache: `Flexible`, stale while revalidate | Core | S | none | done |
-| [011](011-mail-failover.md) | Mail: failover between transports | Core | S | none | todo |
+| [011](011-mail-failover.md) | Mail: failover between transports | Core | S | none | done |
 | [012](012-schedule-sub-minute.md) | Schedule: intervals under one minute | Core | S-M | none | todo |
 | [013](013-background-after-response.md) | Background work after the response | Core | S-M | none | done |
 | [014](014-route-model-binding.md) | Route model binding | Core | S-M | none | todo |

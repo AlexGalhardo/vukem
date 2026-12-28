@@ -35,6 +35,38 @@ type SMTPConfig struct {
 	TLSConfig *tls.Config
 }
 
+type smtpPhase uint8
+
+const (
+	smtpConnect smtpPhase = iota
+	smtpEnvelope
+	smtpDuringData
+	smtpAfterAccept
+)
+
+// smtpError tags an SMTP transport error with the protocol stage where it
+// happened so [Failover] can tell a pre-delivery refusal apart from an
+// ambiguous failure after the body went on the wire.
+type smtpError struct {
+	phase smtpPhase
+	msg   string
+	err   error
+}
+
+func (e *smtpError) Error() string {
+	if e.msg == "" && e.err != nil {
+		return e.err.Error()
+	}
+
+	if e.err == nil {
+		return e.msg
+	}
+
+	return e.msg + ": " + e.err.Error()
+}
+
+func (e *smtpError) Unwrap() error { return e.err }
+
 // SMTP sends through an SMTP server with STARTTLS (or implicit TLS on 465).
 type SMTP struct {
 	cfg SMTPConfig
@@ -85,7 +117,7 @@ func (s *SMTP) Send(ctx context.Context, msg *Message) error {
 	}
 
 	if err != nil {
-		return fmt.Errorf("mail: smtp dial: %w", err)
+		return &smtpError{phase: smtpConnect, msg: "mail: smtp dial", err: err}
 	}
 
 	if dl, ok := ctx.Deadline(); ok {
@@ -95,50 +127,57 @@ func (s *SMTP) Send(ctx context.Context, msg *Message) error {
 	c, err := smtp.NewClient(conn, s.cfg.Host)
 	if err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("mail: smtp: %w", err)
+		return &smtpError{phase: smtpConnect, msg: "mail: smtp", err: err}
 	}
 	defer c.Close()
 
 	if s.cfg.Port != 465 {
 		if ok, _ := c.Extension("STARTTLS"); ok {
 			if err := c.StartTLS(tlsCfg); err != nil {
-				return fmt.Errorf("mail: smtp starttls: %w", err)
+				return &smtpError{phase: smtpConnect, msg: "mail: smtp starttls", err: err}
 			}
 		} else if !s.cfg.InsecureSkipTLS {
-			return errors.New("mail: smtp server does not offer STARTTLS (set InsecureSkipTLS only for local catchers)")
+			return &smtpError{
+				phase: smtpConnect,
+				msg:   "mail: smtp server does not offer STARTTLS (set InsecureSkipTLS only for local catchers)",
+			}
 		}
 	}
 
 	if s.cfg.Username != "" {
 		if err := c.Auth(smtp.PlainAuth("", s.cfg.Username, s.cfg.Password.Reveal(), s.cfg.Host)); err != nil {
-			return fmt.Errorf("mail: smtp auth: %w", err)
+			return &smtpError{phase: smtpEnvelope, msg: "mail: smtp auth", err: err}
 		}
 	}
 
 	if err := c.Mail(from); err != nil {
-		return fmt.Errorf("mail: smtp MAIL FROM: %w", err)
+		return &smtpError{phase: smtpEnvelope, msg: "mail: smtp MAIL FROM", err: err}
 	}
 
 	for _, r := range rcpts {
 		if err := c.Rcpt(r); err != nil {
-			return fmt.Errorf("mail: smtp RCPT TO: %w", err)
+			return &smtpError{phase: smtpEnvelope, msg: "mail: smtp RCPT TO", err: err}
 		}
 	}
 
 	w, err := c.Data()
 	if err != nil {
-		return fmt.Errorf("mail: smtp DATA: %w", err)
+		return &smtpError{phase: smtpEnvelope, msg: "mail: smtp DATA", err: err}
 	}
 
 	if _, err := w.Write(body); err != nil {
-		return fmt.Errorf("mail: smtp write: %w", err)
+		return &smtpError{phase: smtpDuringData, msg: "mail: smtp write", err: err}
 	}
 
 	if err := w.Close(); err != nil {
-		return fmt.Errorf("mail: smtp DATA end: %w", err)
+		return &smtpError{phase: smtpDuringData, msg: "mail: smtp DATA end", err: err}
 	}
 
-	return c.Quit()
+	if err := c.Quit(); err != nil {
+		return &smtpError{phase: smtpAfterAccept, msg: "mail: smtp QUIT", err: err}
+	}
+
+	return nil
 }
 
 // envelopeAddresses parses the sender and every To, Cc and Bcc recipient up
