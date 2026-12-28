@@ -152,8 +152,19 @@ func (d *Database) insertIfAbsent(ctx context.Context, ex database.Executor, m *
 		return false, err
 	}
 
-	res, err := ex.ExecContext(ctx, d.q(ex.Dialect(), ignoreIDClash(ex.Dialect(), stmt)), args...)
+	// MySQL/MariaDB with clientFoundRows=true reports 1 row affected even for a
+	// no-op ON DUPLICATE KEY UPDATE, so detect primary-key clashes directly.
+	mysql := database.MustCapabilities(ex.Dialect()).Family == "mysql"
+	if !mysql {
+		stmt += ` ON CONFLICT (id) DO NOTHING`
+	}
+
+	res, err := ex.ExecContext(ctx, d.q(ex.Dialect(), stmt), args...)
 	if err != nil {
+		if mysql && d.db.UniqueViolation(err) {
+			return false, nil
+		}
+
 		if len(m.Meta) > 0 && unknownColumn(err) {
 			return false, errNoMeta(err)
 		}
