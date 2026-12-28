@@ -1,11 +1,12 @@
 /**
  * Converts an MDX body into readable Markdown-ish plain text for llms.txt
  * and the search index: JSX tags are removed (their text content stays),
- * import/export lines dropped, code fences kept.
+ * import/export lines dropped, code fences kept. With `siteUrl`, root-relative links
+ * become absolute, because the text is read away from the site.
  */
 const CALLOUT_LABELS: Record<string, string> = { info: "Note", tip: "Tip", warning: "Warning", danger: "Danger" };
 
-export function mdxToMarkdown(body: string): string {
+export function mdxToMarkdown(body: string, siteUrl = ""): string {
   const lines: string[] = [];
   let inFence = false;
 
@@ -30,7 +31,7 @@ export function mdxToMarkdown(body: string): string {
       .replace(/<Callout\b[^>]*\btype="(\w+)"[^>]*>/g, (_, t: string) => `**${CALLOUT_LABELS[t] ?? "Note"}:** `)
       .replace(/<(Step|Tab|Card)\b[^>]*\btitle="([^"]*)"[^>]*>/g, "**$2** ");
     const stripped = titled.replace(/<\/?[A-Z][A-Za-z]*\b[^>]*\/?>/g, "").replace(/\s+$/, "");
-    lines.push(stripped);
+    lines.push(stripped.replaceAll("](/", `](${siteUrl}/`));
   }
 
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
