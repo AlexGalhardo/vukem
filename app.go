@@ -336,7 +336,10 @@ type App struct {
 	rateLimiters ratelimit.Factory
 	// openAPIInfo is the document base App.OpenAPI builds from
 	// (WithOpenAPI); nil falls back to the configuration alone.
-	openAPIInfo  *openapi.Info
+	openAPIInfo *openapi.Info
+	// openAPIHooks post-process every document App.OpenAPI builds
+	// (WithOpenAPIHook), in registration order.
+	openAPIHooks []func(*openapi.Document)
 	schedules    []func(*schedule.Schedule, *App)
 	scheduleOnce sync.Once
 	schedule     *schedule.Schedule
@@ -467,6 +470,7 @@ type options struct {
 	sessionFunc    func(*App) (session.Store, error)
 	rateLimiters   ratelimit.Factory
 	openAPI        *openapi.Info
+	openAPIHooks   []func(*openapi.Document)
 	eventsFake     *events.Fake
 	schedules      []func(*schedule.Schedule, *App)
 	drivers        []database.Driver
@@ -579,6 +583,7 @@ func New(opts ...Option) (*App, error) {
 		cacheStoreFunc:  o.cacheFunc,
 		rateLimiters:    o.rateLimiters,
 		openAPIInfo:     o.openAPI,
+		openAPIHooks:    o.openAPIHooks,
 		sessStoreFunc:   o.sessionFunc,
 		schedules:       o.schedules,
 		mail:            mailState{transport: o.mailTransport},
