@@ -29,16 +29,16 @@ func TestCapabilities(t *testing.T) {
 	}{
 		{"sqlite", SQLite, Capabilities{
 			Family: "sqlite", Returning: true, MaxParams: 32766, LimitForOffset: "-1",
-			TransactionalDDL: true, PartialIndexes: true,
+			TransactionalDDL: true, PartialIndexes: true, WindowFunctions: true,
 		}, true},
 		{"postgres", Postgres, Capabilities{
 			Family: "postgres", Returning: true, MaxParams: 65535, RowLocks: true, ILike: true,
 			TransactionalDDL: true, AdvisoryLock: "postgres", PartialIndexes: true, IndexMethods: true,
-			AlterConstraints: true,
+			AlterConstraints: true, WindowFunctions: true,
 		}, true},
 		{"mysql", MySQL, Capabilities{
 			Family: "mysql", MaxParams: 65535, RowLocks: true, LimitForOffset: "18446744073709551615",
-			AdvisoryLock: "mysql", AlterConstraints: true,
+			AdvisoryLock: "mysql", AlterConstraints: true, WindowFunctions: true,
 		}, true},
 		{"third party that describes itself", liteLike{}, SQLite.(Capable).Capabilities(), true},
 		{"dialect without capabilities", bareDialect{}, Capabilities{}, false},

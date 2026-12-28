@@ -142,6 +142,7 @@ func Run(t *testing.T, db *database.DB) {
 	run("RawRebindChunk", testRawRebindChunk)
 	run("Conflict", testConflict)
 	run("JSON", testJSON)
+	run("LimitPer", testLimitPer)
 }
 
 func clean(ctx context.Context, t *testing.T, db *database.DB) {

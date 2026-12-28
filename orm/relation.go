@@ -277,6 +277,7 @@ type withSpec struct {
 	args       []any
 	orders     []string
 	trashed    int
+	limitPer   int // rows per parent; 0 for all of them
 }
 
 // With eager loads relations (by field name) for Get, First, Find,
@@ -324,7 +325,7 @@ func (q Query[T]) relationPath(name string) (relation, error) {
 // level) whose rows are narrowed by fn: the Where conditions and OrderBy of
 // the query fn returns apply to the relation's query. Limit, Offset, joins,
 // locks and projections are errors, since the rows are loaded for every
-// parent at once.
+// parent at once; LimitPer is the limit that applies to each parent.
 func (q Query[T]) WithWhere[R any](relation string, fn func(Query[R]) Query[R]) Query[T] {
 	rel, err := q.relationPath(relation)
 	if err != nil {
@@ -343,7 +344,10 @@ func (q Query[T]) WithWhere[R any](relation string, fn func(Query[R]) Query[R]) 
 	}
 
 	if fn != nil {
-		sq := fn(QueryOf[R](q.ex))
+		base := QueryOf[R](q.ex)
+		base.eager = true
+
+		sq := fn(base)
 		if sq.err != nil {
 			return q.fail(sq.err)
 		}
@@ -353,6 +357,11 @@ func (q Query[T]) WithWhere[R any](relation string, fn func(Query[R]) Query[R]) 
 			return q.fail(errors.New("orm: WithWhere supports Where and OrderBy only"))
 		}
 
+		if err := checkLimitPer(q.ex, rel, len(sq.orders), sq.limitPer); err != nil {
+			return q.fail(err)
+		}
+
+		spec.limitPer = sq.limitPer
 		spec.trashed = sq.trashed
 		spec.orders = make([]string, len(sq.orders))
 
@@ -399,15 +408,10 @@ func (q Query[T]) WithCount(relations ...string) Query[T] {
 	return q
 }
 
-// sql is the tail of an eager-loading query after "col IN (...)": the soft
-// delete filter, the restriction of a WithWhere and the order, with the
-// arguments of the restriction. A nil spec is the default: live rows by key.
-func (s *withSpec) sql(d database.Dialect, rm *meta) (string, []any) {
-	var (
-		b    strings.Builder
-		args []any
-	)
-
+// filter is the conditions an eager load adds to the keys: the soft delete
+// filter and the restriction of a WithWhere, with the arguments of the
+// restriction. A nil spec is the default: live rows.
+func (s *withSpec) filter(d database.Dialect, rm *meta) (conds []string, args []any) {
 	trashed := 0
 	if s != nil {
 		trashed = s.trashed
@@ -416,24 +420,18 @@ func (s *withSpec) sql(d database.Dialect, rm *meta) (string, []any) {
 	if rm.soft {
 		switch trashed {
 		case 0:
-			b.WriteString(" AND " + d.Quote("deleted_at") + " IS NULL")
+			conds = append(conds, d.Quote("deleted_at")+" IS NULL")
 		case 2:
-			b.WriteString(" AND " + d.Quote("deleted_at") + " IS NOT NULL")
+			conds = append(conds, d.Quote("deleted_at")+" IS NOT NULL")
 		}
 	}
 
 	if s != nil && s.where != "" {
-		b.WriteString(" AND (" + s.where + ")")
+		conds = append(conds, "("+s.where+")")
 		args = s.args
 	}
 
-	if s != nil && len(s.orders) > 0 {
-		b.WriteString(" ORDER BY " + strings.Join(s.orders, ", "))
-	} else {
-		b.WriteString(" ORDER BY " + d.Quote(rm.pk))
-	}
-
-	return b.String(), args
+	return conds, args
 }
 
 // loadNode is a relation to load and the relations nested under it.
@@ -644,9 +642,25 @@ func loadKeyed(ctx context.Context, ex database.Executor, items []reflect.Value,
 		}
 	}
 
-	byKey, _, err := selectIn(ctx, ex, rm, relCol, uniq(keys), spec)
-	if err != nil {
-		return err
+	var byKey map[any][]reflect.Value
+
+	if len(keys) > 0 {
+		f, ok := rm.byColumn[relCol]
+		if !ok {
+			return fmt.Errorf("%s has no column %q", rm.table, relCol)
+		}
+
+		var err error
+
+		byKey, _, err = selectEager(ctx, ex, rm, uniq(keys), spec, func(n int) eagerSource {
+			src := keyedSource(ex.Dialect(), rm, relCol, n)
+			src.field = &f
+
+			return src
+		})
+		if err != nil {
+			return err
+		}
 	}
 
 	for i := range items {
@@ -667,6 +681,13 @@ func loadPivot(
 	ctx context.Context, ex database.Executor, m *meta, items []reflect.Value, rel relation, rm *meta, spec *withSpec,
 ) error {
 	local := m.byColumn[m.pk]
+
+	// A limit per parent has to rank the pivot and the related rows together.
+	if spec != nil && spec.limitPer > 0 {
+		return loadLinked(ctx, ex, items, rel, rm, local, spec, func(n int) eagerSource {
+			return pivotSource(ex.Dialect(), rm, rel, n)
+		})
+	}
 
 	keys := make([]any, 0, len(items))
 	for i := range items {
@@ -703,7 +724,14 @@ func loadPivot(
 		}
 	}
 
-	byKey, order, err := selectIn(ctx, ex, rm, rm.pk, uniq(relKeys), spec)
+	f := rm.byColumn[rm.pk]
+
+	byKey, order, err := selectEager(ctx, ex, rm, uniq(relKeys), spec, func(n int) eagerSource {
+		src := keyedSource(d, rm, rm.pk, n)
+		src.field = &f
+
+		return src
+	})
 	if err != nil {
 		return err
 	}
@@ -733,77 +761,6 @@ func loadPivot(
 	}
 
 	return nil
-}
-
-// selectIn returns rows of rm whose column col is in keys, grouped by that
-// column's value, in primary key order. Soft-deleted rows are excluded.
-func selectIn(
-	ctx context.Context,
-	ex database.Executor,
-	rm *meta,
-	col string,
-	keys []any,
-	spec *withSpec,
-) (map[any][]reflect.Value, []any, error) {
-	out := map[any][]reflect.Value{}
-
-	var order []any // the keys of col in the order the rows came back
-
-	if len(keys) == 0 {
-		return out, order, nil
-	}
-
-	f, ok := rm.byColumn[col]
-	if !ok {
-		return nil, nil, fmt.Errorf("%s has no column %q", rm.table, col)
-	}
-
-	d := ex.Dialect()
-
-	cols := make([]string, len(rm.fields))
-	for i, fd := range rm.fields {
-		cols[i] = d.Quote(fd.column)
-	}
-
-	for chunk := range slices.Chunk(keys, eagerChunk) {
-		q := "SELECT " + strings.Join(cols, ", ") + " FROM " + d.Quote(rm.table) + " WHERE " + d.Quote(col) +
-			" IN (" + marks(len(chunk)) + ")"
-
-		tail, extra := spec.sql(d, rm)
-		q += tail
-		args := append(slices.Clone(chunk), extra...)
-
-		var scan func(*sql.Rows, reflect.Value) error
-
-		err := eachRow(ctx, ex, rebind(q, d), args, func(rows *sql.Rows) error {
-			if scan == nil {
-				var err error
-				if scan, err = rm.scanner(rows, ex); err != nil {
-					return err
-				}
-			}
-
-			v := reflect.New(rm.typ).Elem()
-			if err := scan(rows, v); err != nil {
-				return err
-			}
-
-			if k, ok := keyOf(v.FieldByIndex(f.index)); ok {
-				if len(out[k]) == 0 {
-					order = append(order, k)
-				}
-
-				out[k] = append(out[k], v)
-			}
-
-			return nil
-		})
-		if err != nil {
-			return nil, nil, err
-		}
-	}
-
-	return out, order, nil
 }
 
 func setRelation(item reflect.Value, rel relation, vals []reflect.Value) {

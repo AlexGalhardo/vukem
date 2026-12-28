@@ -19,7 +19,7 @@ Where to look:
 
 The ORM is SQL-first and typed. These principles decide what gets added and what is refused; a feature that breaks one needs a decision in [brainstorming.md](brainstorming.md) first.
 
-- **You can predict the SQL.** One builder call chain produces one statement, and `Query.SQL()` shows it. Eager loading is the documented exception: one extra `IN` query per relation, never one per row.
+- **You can predict the SQL.** One builder call chain produces one statement, and `Query.SQL()` shows it. Eager loading is the documented exception: one extra `IN` query per relation (two for many-to-many, one with `LimitPer`), never one per row.
 - **The builder covers SQL instead of hiding it.** Methods are named after the SQL they emit (`Where`, `OrderBy`, `LockForUpdate`). Raw SQL (`WhereRaw`, `db.QueryContext`, `s.Raw`) is a supported path, not a failure of the builder.
 - **Typed results, validated names.** Results are `T`, `[]T` or a generic `V`; a column name is checked against the model before the statement reaches the database, so input never chooses a column.
 - **Nothing implicit.** No Active Record (a model never holds a connection), no lazy loading (`orm.ErrNotLoaded`), no automatic transaction around a write, no query run by a getter.
@@ -54,7 +54,7 @@ There is no `DB_CONNECTION` (the URL scheme decides) and no lifetime variable; p
 - Each connection is a `*database.DB` wrapping `*sql.DB` plus its `Dialect`; `db.SQL()` exposes the raw `*sql.DB` (the writer pool on SQLite) for sqlc or other libraries.
 - More connections: open them with `database.Open` and keep them where your code can reach them; `database.NewManager(db)` with `Add(name, db)`, `Conn(name)`, `Default()` and `Names()` is a small registry for that. The app itself only manages `app.DB()`.
 - Query observers (`database.QueryObserver`) see every statement run through a `DB` or its transactions (SQL, args, duration, error). `database.WithQueryObserver` can be passed several times and `db.AddQueryObserver` appends: all of them are notified in order. `db.SetQueryObserver` replaces them all. `vukem.WithQueryObservers(obs...)` adds observers to `app.DB()` next to devtools. Nil observers, typed nil pointers included, are ignored. A panicking observer is logged (observer type and panic value, never SQL or args) and skipped: the statement still returns its result or rows, and the observers after it still run.
-- A `database.Dialect` says how SQL is spelled; `database.Capabilities` (from `database.CapabilitiesOf(d)`, implemented by a dialect through `database.Capable`) says what it supports, and the core branches on that instead of on `Dialect.Name()`: `Family` (`sqlite`, `postgres` or `mysql`, the SQL grammar), `Returning`, `MaxParams`, `RowLocks`, `ILike`, `LimitForOffset`, `TransactionalDDL`, `AdvisoryLock`, `PartialIndexes`, `IndexMethods` and `AlterConstraints`. `database.Open` rejects a driver whose dialect does not implement `Capable`, and the ORM fails closed on one. A SQLite-compatible engine plugs in as a `database.Driver` whose dialect reports `Family: "sqlite"`. `Driver.IsUniqueViolation` lets a driver say which of its errors are unique violations. `database.IsUnique(err)` answers the same without an executor (PostgreSQL, SQLite, MySQL, Turso), for apps that wrap `Executor`; `DB.UniqueViolation` asks the driver's hook first. Add a field to `Capabilities` and this list changes together.
+- A `database.Dialect` says how SQL is spelled; `database.Capabilities` (from `database.CapabilitiesOf(d)`, implemented by a dialect through `database.Capable`) says what it supports, and the core branches on that instead of on `Dialect.Name()`: `Family` (`sqlite`, `postgres` or `mysql`, the SQL grammar), `Returning`, `MaxParams`, `RowLocks`, `ILike`, `LimitForOffset`, `TransactionalDDL`, `AdvisoryLock`, `PartialIndexes`, `IndexMethods`, `AlterConstraints` and `WindowFunctions` (needed by `LimitPer`). `database.Open` rejects a driver whose dialect does not implement `Capable`, and the ORM fails closed on one. A SQLite-compatible engine plugs in as a `database.Driver` whose dialect reports `Family: "sqlite"`. `Driver.IsUniqueViolation` lets a driver say which of its errors are unique violations. `database.IsUnique(err)` answers the same without an executor (PostgreSQL, SQLite, MySQL, Turso), for apps that wrap `Executor`; `DB.UniqueViolation` asks the driver's hook first. Add a field to `Capabilities` and this list changes together.
 - Postgres and MySQL are available once the app passes `postgres.Driver()` / `mysql.Driver()` to `vukem.WithDatabaseDrivers` (or `database.WithDriver` to `database.Open`) — explicit, no `init()`.
 
 ### PostgreSQL
@@ -545,9 +545,38 @@ _, err = plain.User.Get()          // orm.ErrNotLoaded: relations are never lazy
 - Relation fields are not columns; with `json:",omitzero"` they appear in JSON only when loaded.
 - Pivot writes: `orm.Attach(ctx, db, &post, "Tags", 1, 2)` (skips ids already linked), `orm.Detach(ctx, db, &post, "Tags", 2)` (no ids: all), `orm.Sync(ctx, db, &post, "Tags", 1, 3)` (exact set, in a transaction).
 - Relation keys of a type that implements `driver.Valuer` (such as `uuid.UUID`) are matched by their column form, so `With`, `Attach` and `Sync` work with UUID keys stored as text or as the PostgreSQL `uuid` type; a `BINARY(16)` key is not supported.
-- Nested eager loading: `With("Comments.User")` loads `Comments`, then `User` of every loaded comment (3 queries for N posts); `With("Comments", "Comments.User")` does not load `Comments` twice. Each level loads all its rows, with no limit per parent.
-- `WithWhere[R](relation, fn)` narrows a relation's rows with the `Where` conditions and `OrderBy` of the query `fn` builds (`Limit`, `Offset`, joins, locks and projections are errors).
+- Nested eager loading: `With("Comments.User")` loads `Comments`, then `User` of every loaded comment (3 queries for N posts); `With("Comments", "Comments.User")` does not load `Comments` twice. Each level loads all its rows unless `LimitPer` cuts them.
+- `WithWhere[R](relation, fn)` narrows a relation's rows with the `Where` conditions, `OrderBy` and `LimitPer` of the query `fn` builds (`Limit`, `Offset`, joins, locks and projections are errors).
+- `LimitPer(n)` keeps the first `n` rows of each parent ([below](#a-limit-per-parent)).
 - `WithCount("Comments")` fills the `int64` field tagged `orm:"count:Comments"` (not a column) with one `GROUP BY` query per relation; it supports `HasMany` and `ManyToMany`.
+
+### A limit per parent
+
+"The last three comments of each post" is `LimitPer` on the query of `WithWhere`; `Limit` there is an error, because it would apply to all the parents together.
+
+```go
+posts, err := orm.QueryOf[Post](db).
+	WithWhere("Comments", func(q orm.Query[Comment]) orm.Query[Comment] {
+		return q.OrderBy("created_at", orm.Desc).LimitPer(3)
+	}).
+	Get(ctx)
+```
+
+```sql
+SELECT "id", "post_id", "body", "created_at" FROM (
+	SELECT "id", "post_id", "body", "created_at",
+		ROW_NUMBER() OVER (PARTITION BY "post_id" ORDER BY "created_at" DESC, "id") AS vukem_row
+	FROM "comments" WHERE "post_id" IN ($1, $2)
+) AS vukem_ranked WHERE vukem_row <= 3 ORDER BY vukem_row
+```
+
+The statement is the same on SQLite, PostgreSQL and MySQL apart from quoting and placeholders.
+
+- The filters of `WithWhere` and the soft delete apply before the ranking.
+- `OrderBy` is required, and ties are broken by the primary key, ascending. Where the order column holds `NULL`, the dialects place it differently, as with any `OrderBy`.
+- It works for `HasMany` and `ManyToMany`. A many-to-many relation then takes one statement, which joins the pivot, instead of two.
+- On any other query `LimitPer` is an error.
+- It needs window functions (`Capabilities.WindowFunctions`): SQLite, PostgreSQL, MySQL 8 and MariaDB 10.2+ have them. A third-party dialect that does not report them gets an error.
 
 ## Migrations
 
@@ -761,8 +790,8 @@ Checked against the code for v0.50.0. Until one of these lands, the workaround i
 
 | Area | Missing today | Workaround |
 | --- | --- | --- |
-| Query shape | `RIGHT`/`FULL` joins, self joins and table aliases, CTEs, `UNION`, window functions | `orm.Raw` |
-| Relations | Polymorphic and has-many-through relations, a limit per parent in `WithWhere` | Load the second level with its own query |
+| Query shape | `RIGHT`/`FULL` joins, self joins and table aliases, CTEs, `UNION`, window functions (apart from `LimitPer`) | `orm.Raw` |
+| Relations | Polymorphic and has-many-through relations | Load the second level with its own query |
 | Writes | Find-or-create (two hidden queries; `Upsert` covers most uses), automatic retry on a serialization failure | `db.ExecContext` inside `db.Tx` |
 | Migrations | `migrate:diff` does not compare string lengths, indexes or foreign keys and sees a renamed table as a drop plus a create; `migrate:check` does not read `s.Raw` | Write the migration by hand |
 
