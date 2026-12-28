@@ -502,7 +502,7 @@ err = task.Each(ctx, files, 4, convert)                      // Map without resu
 - A cancelled parent context starts nothing more; the call returns an error matching both `ctx.Err()` and `context.Cause(ctx)`. When every item had already succeeded, it returns `nil`.
 - `vukem update:deps` uses `task.Map` to query the registries.
 
-This is for work the caller waits for. See [Queue](#queue) for work it does not wait for.
+This is for work the caller waits for. See [Background work after the response](#background-work-after-the-response) and [Queue](#queue) for work it does not wait for.
 
 ## Ticks
 
@@ -515,6 +515,21 @@ vukem.WithRunner("flush-views", vukem.Tick(10*time.Second, flushViews, vukem.Tic
 - An error or a panic is logged (`tick failed`, with the runner name) and the next call still happens. A non-positive interval, a nil `fn` or a negative jitter panics at declaration.
 - `TickOnStop` calls `fn` once more at shutdown. `Run` makes that call through the optional `vukem.AfterStopper` interface: after every runner returned (the HTTP server has drained) and before the `OnShutdown` hooks and providers, so the database is still open. Its context is not cancelled and ends with `SHUTDOWN_TIMEOUT`, which the hooks share; its error is part of `Run`'s. A periodic call still running at that point is never overlapped: the final one is skipped and reported.
 - Ticks run with `serve` (`App.Run`), not in `queue:work`, `schedule:work` or other commands. What async event listeners do after the runners stopped is not seen by the final call.
+
+## Background work after the response
+
+```go
+err := app.Background(c.Context(), "count-view", func(ctx context.Context) error {
+	return countView(ctx, post.ID)
+})
+```
+
+- `fn` gets the values of the context (request id, tenant, logger fields) without its cancellation, and is cancelled after `BACKGROUND_TIMEOUT` (30s). Errors and panics are logged with the name (`background task failed`).
+- At most `BACKGROUND_CONCURRENCY` (64) tasks run; above that the call returns `vukem.ErrBackgroundFull`. Nothing waits in a queue.
+- At shutdown the app waits for the running tasks after the runners stopped (so requests still being answered can start one) and before the `AfterStop` calls and the hooks, within `SHUTDOWN_TIMEOUT`; then it cancels them and reports the error. From then on the call returns `vukem.ErrBackgroundClosed`.
+- It does not know about transactions: it starts at once, even inside `db.Tx`, and may not see uncommitted rows. Use `tx.AfterCommit(func(ctx context.Context) { ... app.Background(ctx, ...) })` to run it only after the commit; a rollback then drops it.
+- The work is lost in a crash and never retried. What must happen is a [queue](#queue) job.
+- `app.WaitBackground(ctx)` waits for the running tasks without refusing new ones, for tests.
 
 ## Redis
 

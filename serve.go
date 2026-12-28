@@ -111,7 +111,10 @@ func (a *App) Run(ctx context.Context) error {
 	errMu.Unlock()
 
 	// Nothing else runs now but what AfterStop finishes, so it sees the last
-	// requests and the database is still open.
+	// requests, and their background tasks, with the database still open.
+	// Shutdown reports the tasks that outlive the limit.
+	_ = a.background.wait(shutCtx)
+
 	afterErr := a.afterStop(shutCtx, runners)
 
 	return errors.Join(runErr, afterErr, a.Shutdown(shutCtx))
@@ -175,9 +178,9 @@ func waitTimeout(wg *sync.WaitGroup, d time.Duration) bool {
 	}
 }
 
-// Shutdown waits for the background work of the app (cache refreshes), then
-// runs shutdown hooks and providers' Shutdown in reverse order. It is
-// idempotent.
+// Shutdown waits for the background work of the app ([App.Background], cache
+// refreshes), then runs shutdown hooks and providers' Shutdown in reverse
+// order. It is idempotent.
 func (a *App) Shutdown(ctx context.Context) error {
 	a.mu.Lock()
 	if a.shutdown {

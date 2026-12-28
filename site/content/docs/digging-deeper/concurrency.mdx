@@ -1,6 +1,6 @@
 ---
 title: Concurrency
-description: Run work side by side with the task package, and repeat work inside the process with ticks.
+description: Run work side by side with the task package, repeat it with ticks and move it after the response with app.Background.
 ---
 
 A dashboard needs the users, the orders and the revenue. Three queries one after the other take the sum of their times; side by side they take the slowest one. The `task` package runs functions concurrently, waits for all of them and tells you what went wrong.
@@ -10,7 +10,8 @@ You will learn:
 - how to run a few different functions at once with `task.Run`;
 - how to process a list with a limit using `task.Map` and `task.Each`;
 - what happens on an error, a panic and a cancelled request;
-- how to repeat work inside the process with `vukem.Tick`.
+- how to repeat work inside the process with `vukem.Tick`;
+- how to do small work after the response with `app.Background`.
 
 ## The idea
 
@@ -114,6 +115,72 @@ if p, ok := errors.AsType[*task.PanicError](err); ok {
 
 The error message already carries the stack, so logging `err` is enough.
 
+## Background work after the response
+
+Counting a view or warming a cache must not make the reader wait. A plain `go` statement does not work well for that: the request context is cancelled when the response ends, and a restart kills the goroutine halfway. `app.Background` handles both.
+
+```go title="app/controllers/post.go"
+package controllers
+
+import (
+	"context"
+	"net/http"
+
+	vukem "github.com/AlexGalhardo/vukem"
+	"github.com/AlexGalhardo/vukem/web"
+)
+
+// Post serves a post and counts the view afterwards.
+type Post struct {
+	App   *vukem.App
+	Count func(ctx context.Context, id string) error
+}
+
+// Show answers first; the count runs on its own.
+func (p Post) Show(c *web.Ctx) error {
+	id := c.Param("id")
+
+	err := p.App.Background(c.Context(), "count-view",
+		func(ctx context.Context) error { return p.Count(ctx, id) },
+	)
+	if err != nil {
+		p.App.Log.Warn("view not counted", "err", err)
+	}
+
+	return c.String(http.StatusOK, "post "+id)
+}
+```
+
+Read what you need from the request **before** the call, as `id` above. The function must not use `c`: the request is over by then.
+
+| Rule | What happens |
+| --- | --- |
+| Context | the values of the request (id, tenant) stay; the cancellation does not |
+| Time limit | `ctx` is cancelled after `BACKGROUND_TIMEOUT` (`30s`) |
+| Limit | above `BACKGROUND_CONCURRENCY` (`64`) running tasks, the call returns `vukem.ErrBackgroundFull` |
+| Errors and panics | logged as `background task failed`, with the name |
+| Shutdown | the app waits for running tasks within `SHUTDOWN_TIMEOUT`, then cancels them; new calls return `vukem.ErrBackgroundClosed` |
+
+New calls are refused only after the servers stopped, so a request that is still being answered can use it.
+
+<Callout type="warning" title="This work can be lost">
+A crash loses it, and nothing retries it. For an email, a charge or anything that must happen, dispatch a [queue job](/docs/digging-deeper/queue).
+</Callout>
+
+### Inside a transaction
+
+`app.Background` does not know about transactions. It starts at once, even inside `db.Tx`, and may not see rows that are not committed yet. To run it only when the transaction commits, register it with `AfterCommit`:
+
+```go
+tx.AfterCommit(func(ctx context.Context) {
+	if err := app.Background(ctx, "warm-feed", warmFeed); err != nil {
+		app.Log.WarnContext(ctx, "feed not warmed", "err", err)
+	}
+})
+```
+
+A rollback drops the call.
+
 ## Repeating work with ticks
 
 Counting a view with one `UPDATE` for each request is slow on a busy page. You can add the counts in memory with [`cache.Buffer`](/docs/digging-deeper/cache) and write them every few seconds. `vukem.Tick` does the "every few seconds".
@@ -168,6 +235,7 @@ The caller waits for every function. For other shapes of work, use another tool:
 
 | You want | Use |
 | --- | --- |
+| work after the response is sent | [background work](#background-work-after-the-response) |
 | work that survives a restart and is retried | a [queue job](/docs/digging-deeper/queue) |
 | work on a timetable | the [scheduler](/docs/digging-deeper/scheduler) |
 
@@ -178,6 +246,8 @@ A limit is a safety control. Never start one goroutine for each item of a list a
 ## Testing
 
 `task` needs no fake: call your function and check the result. To test that a failure cancels the rest, return an error from one function and check `ctx.Err()` in another.
+
+To assert what a background task did, call `app.WaitBackground(ctx)` first.
 
 [`testing/synctest`](https://pkg.go.dev/testing/synctest) runs such a test without real waits. It also tests a tick: run the runner inside the bubble and move the clock with `time.Sleep`.
 

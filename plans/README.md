@@ -20,7 +20,7 @@ These 23 plans bring to Vukem what Laravel Go v0.7.0 does better, from a compari
 | [010](010-cache-flexible.md) | Cache: `Flexible`, stale while revalidate | Core | S | none | done |
 | [011](011-mail-failover.md) | Mail: failover between transports | Core | S | none | todo |
 | [012](012-schedule-sub-minute.md) | Schedule: intervals under one minute | Core | S-M | none | todo |
-| [013](013-background-after-response.md) | Background work after the response | Core | S-M | none | todo |
+| [013](013-background-after-response.md) | Background work after the response | Core | S-M | none | done |
 | [014](014-route-model-binding.md) | Route model binding | Core | S-M | none | todo |
 | [015](015-test-fakes.md) | Test fakes for the remaining subsystems | Core | M | none | todo |
 | [016](016-otel-cache-and-job-links.md) | OpenTelemetry: cache spans and jobs linked to their request | Core | M | 003 | todo |
