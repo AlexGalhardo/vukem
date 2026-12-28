@@ -188,7 +188,8 @@ func TestSecurity_A01_BatchCallbacksKeepTenantContext(t *testing.T) {
 		t.Errorf("Then callback ran %d times without its tenant, want 0", strippedRan.Load())
 	}
 
-	if failed := stripper.Failed(); len(failed) != 1 || !strings.Contains(failed[0].LastError, queue.ErrValuesLost.Error()) {
+	if failed := stripper.Failed(); len(failed) != 1 ||
+		!strings.Contains(failed[0].LastError, queue.ErrValuesLost.Error()) {
 		t.Errorf("Failed() = %+v, want 1 job failed with ErrValuesLost", failed)
 	}
 }

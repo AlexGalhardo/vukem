@@ -215,11 +215,11 @@ func failoverLogReason(err error) string {
 	}
 
 	if dns, ok := errors.AsType[*net.DNSError](err); ok {
-		return fmt.Sprintf("dns lookup %s", dns.Name)
+		return "dns lookup " + dns.Name
 	}
 
 	if op, ok := errors.AsType[*net.OpError](err); ok {
-		return fmt.Sprintf("net %s %s", op.Op, op.Net)
+		return "net " + op.Op + " " + op.Net
 	}
 
 	return "transport unavailable"

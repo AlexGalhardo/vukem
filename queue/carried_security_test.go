@@ -44,6 +44,8 @@ func TestSecurity_A01_CarriedDispatchIgnoresTheCallerContext(t *testing.T) {
 		"sync":   func(*testing.T, *database.DB) queue.Driver { return queue.Sync{} },
 		"memory": func(*testing.T, *database.DB) queue.Driver { return queue.NewMemory() },
 		"database": func(t *testing.T, db *database.DB) queue.Driver {
+			t.Helper()
+
 			return newDatabaseDriver(t, db, queue.DatabaseOptions{})
 		},
 	}
@@ -293,7 +295,9 @@ func TestSecurity_A01_PruneBatchesRefusesAScopedCaller(t *testing.T) {
 	drain(t, q)
 	clk.Advance(time.Hour)
 
-	if _, err := q.PruneBatches(identityCtx(t.Context(), "b", "bob"), clk.Now()); !errors.Is(err, queue.ErrScopedPrune) {
+	if _, err := q.PruneBatches(
+		identityCtx(t.Context(), "b", "bob"), clk.Now(),
+	); !errors.Is(err, queue.ErrScopedPrune) {
 		t.Fatalf("PruneBatches(tenant b) = %v, want ErrScopedPrune", err)
 	}
 

@@ -139,66 +139,80 @@ func selectEager(
 
 	for chunk := range slices.Chunk(keys, eagerChunk) {
 		src := source(len(chunk))
-		q, extra := eagerSQL(d, rm, src, spec)
-		args := slices.Concat(chunk, src.extraArgs, extra)
-
-		var (
-			scan   func(*sql.Rows, reflect.Value) error
-			parent reflect.Value
-		)
-
-		err := eachRow(ctx, ex, rebind(q, d), args, func(rows *sql.Rows) error {
-			if scan == nil {
-				var (
-					dest map[string]any
-					err  error
-				)
-
-				if src.field == nil {
-					parent = reflect.New(cmpType(src.keyType))
-					dest = map[string]any{parentColumn: parent.Interface()}
-				}
-
-				if scan, err = rm.scannerWith(rows, ex, dest); err != nil {
-					return err
-				}
-			}
-
-			v := reflect.New(rm.typ).Elem()
-			if err := scan(rows, v); err != nil {
-				return err
-			}
-
-			var (
-				k  any
-				ok bool
-			)
-
-			if src.field != nil {
-				k, ok = keyOf(v.FieldByIndex(src.field.index))
-			} else {
-				k, ok = keyOf(parent.Elem())
-				if src.keyType == nil {
-					k = normKey(k)
-				}
-			}
-
-			if ok {
-				if len(out[k]) == 0 {
-					order = append(order, k)
-				}
-
-				out[k] = append(out[k], v)
-			}
-
-			return nil
-		})
-		if err != nil {
+		if err := selectEagerChunk(ctx, ex, d, rm, chunk, spec, src, out, &order); err != nil {
 			return nil, nil, err
 		}
 	}
 
 	return out, order, nil
+}
+
+func selectEagerChunk(
+	ctx context.Context, ex database.Executor, d database.Dialect, rm *meta, chunk []any, spec *withSpec,
+	src eagerSource, out map[any][]reflect.Value, order *[]any,
+) error {
+	q, extra := eagerSQL(d, rm, src, spec)
+	args := slices.Concat(chunk, src.extraArgs, extra)
+
+	var (
+		scan   func(*sql.Rows, reflect.Value) error
+		parent reflect.Value
+	)
+
+	return eachRow(ctx, ex, rebind(q, d), args, func(rows *sql.Rows) error {
+		if scan == nil {
+			var err error
+			if scan, parent, err = initEagerScanner(rows, ex, rm, src); err != nil {
+				return err
+			}
+		}
+
+		v := reflect.New(rm.typ).Elem()
+		if err := scan(rows, v); err != nil {
+			return err
+		}
+
+		if k, ok := eagerParentKey(src, v, parent); ok {
+			if len(out[k]) == 0 {
+				*order = append(*order, k)
+			}
+
+			out[k] = append(out[k], v)
+		}
+
+		return nil
+	})
+}
+
+func initEagerScanner(
+	rows *sql.Rows, ex database.Executor, rm *meta, src eagerSource,
+) (func(*sql.Rows, reflect.Value) error, reflect.Value, error) {
+	var (
+		dest   map[string]any
+		parent reflect.Value
+	)
+
+	if src.field == nil {
+		parent = reflect.New(cmpType(src.keyType))
+		dest = map[string]any{parentColumn: parent.Interface()}
+	}
+
+	scan, err := rm.scannerWith(rows, ex, dest)
+
+	return scan, parent, err
+}
+
+func eagerParentKey(src eagerSource, v, parent reflect.Value) (any, bool) {
+	if src.field != nil {
+		return keyOf(v.FieldByIndex(src.field.index))
+	}
+
+	k, ok := keyOf(parent.Elem())
+	if src.keyType == nil {
+		k = normKey(k)
+	}
+
+	return k, ok
 }
 
 // cmpType is t, or any when the parent's key has no type of its own.

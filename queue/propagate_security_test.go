@@ -228,6 +228,8 @@ func TestSecurity_A01_QueueUniqueIsPerTenant(t *testing.T) {
 	drivers := map[string]func(t *testing.T) queue.Driver{
 		"memory": func(*testing.T) queue.Driver { return queue.NewMemory() },
 		"database": func(t *testing.T) queue.Driver {
+			t.Helper()
+
 			return newDatabaseDriver(t, openSQLite(t), queue.DatabaseOptions{})
 		},
 	}

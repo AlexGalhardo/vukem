@@ -77,8 +77,8 @@ func TestEverySecondsDueAndNext(t *testing.T) {
 	}
 
 	// Monday 2026-01-05
-	mon := func(min, sec int) time.Time {
-		return time.Date(2026, 1, 5, 12, min, sec, 0, time.UTC)
+	mon := func(minute, sec int) time.Time {
+		return time.Date(2026, 1, 5, 12, minute, sec, 0, time.UTC)
 	}
 
 	if diff := cmp.Diff([]string{"s10", "s15", "wd10"}, dueNames(mon(0, 0))); diff != "" {
@@ -270,7 +270,10 @@ func TestSubMinuteOnOneServerAndKeyFormat(t *testing.T) {
 	servers := make([]*schedule.Schedule, 3)
 	for i := range servers {
 		servers[i] = newSchedule(schedule.Options{Locks: locks, Namespace: "shop"})
-		servers[i].Func("poll", func(context.Context) error { subRuns.Add(1); return nil }).EverySeconds(10).OnOneServer()
+		servers[i].Func("poll", func(context.Context) error {
+			subRuns.Add(1)
+			return nil
+		}).EverySeconds(10).OnOneServer()
 		servers[i].Func("draw", func(context.Context) error { minRuns.Add(1); return nil }).EveryMinute().OnOneServer()
 
 		if err := servers[i].Validate(); err != nil {

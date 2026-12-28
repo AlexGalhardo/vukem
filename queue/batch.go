@@ -334,44 +334,12 @@ func (q *Queue) prepareBatch(ctx context.Context, b Batch, opts []Option) (*prep
 		},
 	}
 
-	buildOne := func(j Job, msgID string, index int, keepDelay bool) (
-		wrapped, plain *Message, h handler, err error,
-	) {
-		m, h, err := q.build(j.Kind(), j, opts)
-		if err != nil {
-			return nil, nil, handler{}, err
-		}
-
-		if strings.HasPrefix(m.ID, "u:") || debounced(m) {
-			return nil, nil, handler{}, fmt.Errorf("%w: %s", ErrBatchOption, m.Kind)
-		}
-
-		delay := max(m.AvailableAt.Sub(m.CreatedAt), 0)
-
-		m.ID = msgID
-		m.Meta = meta
-		m.CreatedAt = now
-		m.AvailableAt = now
-		if keepDelay {
-			m.AvailableAt = now.Add(delay)
-		}
-
-		plainCopy := *m
-
-		wrappedCopy := *m
-		if err := sealBatch(&wrappedCopy, batchEnvelope{BatchID: id, Index: index}); err != nil {
-			return nil, nil, handler{}, err
-		}
-
-		return &wrappedCopy, &plainCopy, h, nil
-	}
-
 	for i, j := range b.Jobs {
 		if j == nil {
 			return nil, fmt.Errorf("%w: job %d is nil", ErrBatchOption, i)
 		}
 
-		w, p, h, err := buildOne(j, batchJobID(id, i, hasMeta), i, true)
+		w, p, h, err := q.buildBatchMessage(j, opts, meta, now, id, batchJobID(id, i, hasMeta), i, true)
 		if err != nil {
 			return nil, err
 		}
@@ -381,42 +349,8 @@ func (q *Queue) prepareBatch(ctx context.Context, b Batch, opts []Option) (*prep
 		pb.jobHs = append(pb.jobHs, h)
 	}
 
-	if b.Then != nil {
-		w, p, h, err := buildOne(b.Then, batchCallbackID("bt:", id, hasMeta), -1, false)
-		if err != nil {
-			return nil, err
-		}
-
-		pb.rec.Then, pb.inlineThen, pb.thenH = w, p, h
-	}
-
-	if b.Catch != nil {
-		w, p, h, err := buildOne(b.Catch, batchCallbackID("bc:", id, hasMeta), -1, false)
-		if err != nil {
-			return nil, err
-		}
-
-		pb.rec.Catch, pb.inlineCat, pb.catchH = w, p, h
-	}
-
-	if b.Finally != nil {
-		w, p, h, err := buildOne(b.Finally, batchCallbackID("bf:", id, hasMeta), -1, false)
-		if err != nil {
-			return nil, err
-		}
-
-		pb.rec.Finally, pb.inlineFin, pb.finallyH = w, p, h
-	}
-
-	if len(b.Jobs) == 0 {
-		pb.rec.FinishedAt = now
-		if pb.rec.Then != nil {
-			pb.jobs = append(pb.jobs, pb.rec.Then)
-		}
-
-		if pb.rec.Finally != nil {
-			pb.jobs = append(pb.jobs, pb.rec.Finally)
-		}
+	if err := q.prepareBatchCallbacks(b, opts, meta, now, id, hasMeta, pb); err != nil {
+		return nil, err
 	}
 
 	if q.inline() {
@@ -434,6 +368,86 @@ func (q *Queue) prepareBatch(ctx context.Context, b Batch, opts []Option) (*prep
 	}
 
 	return pb, nil
+}
+
+func (q *Queue) buildBatchMessage(
+	j Job, opts []Option, meta map[string]string, now time.Time, batchID, msgID string, index int, keepDelay bool,
+) (wrapped, plain *Message, h handler, err error) {
+	m, h, err := q.build(j.Kind(), j, opts)
+	if err != nil {
+		return nil, nil, handler{}, err
+	}
+
+	if strings.HasPrefix(m.ID, "u:") || debounced(m) {
+		return nil, nil, handler{}, fmt.Errorf("%w: %s", ErrBatchOption, m.Kind)
+	}
+
+	delay := max(m.AvailableAt.Sub(m.CreatedAt), 0)
+
+	m.ID = msgID
+	m.Meta = meta
+	m.CreatedAt = now
+	m.AvailableAt = now
+	if keepDelay {
+		m.AvailableAt = now.Add(delay)
+	}
+
+	plainCopy := *m
+
+	wrappedCopy := *m
+	if err := sealBatch(&wrappedCopy, batchEnvelope{BatchID: batchID, Index: index}); err != nil {
+		return nil, nil, handler{}, err
+	}
+
+	return &wrappedCopy, &plainCopy, h, nil
+}
+
+func (q *Queue) prepareBatchCallbacks(
+	b Batch, opts []Option, meta map[string]string, now time.Time, id string, hasMeta bool, pb *preparedBatch,
+) error {
+	if b.Then != nil {
+		w, p, h, err := q.buildBatchMessage(b.Then, opts, meta, now, id, batchCallbackID("bt:", id, hasMeta), -1, false)
+		if err != nil {
+			return err
+		}
+
+		pb.rec.Then, pb.inlineThen, pb.thenH = w, p, h
+	}
+
+	if b.Catch != nil {
+		w, p, h, err := q.buildBatchMessage(
+			b.Catch, opts, meta, now, id, batchCallbackID("bc:", id, hasMeta), -1, false,
+		)
+		if err != nil {
+			return err
+		}
+
+		pb.rec.Catch, pb.inlineCat, pb.catchH = w, p, h
+	}
+
+	if b.Finally != nil {
+		w, p, h, err := q.buildBatchMessage(
+			b.Finally, opts, meta, now, id, batchCallbackID("bf:", id, hasMeta), -1, false,
+		)
+		if err != nil {
+			return err
+		}
+
+		pb.rec.Finally, pb.inlineFin, pb.finallyH = w, p, h
+	}
+
+	if len(b.Jobs) == 0 {
+		pb.rec.FinishedAt = now
+		if pb.rec.Then != nil {
+			pb.jobs = append(pb.jobs, pb.rec.Then)
+		}
+
+		if pb.rec.Finally != nil {
+			pb.jobs = append(pb.jobs, pb.rec.Finally)
+		}
+	}
+
+	return nil
 }
 
 func (q *Queue) sendBatch(ctx context.Context, pb *preparedBatch) error {

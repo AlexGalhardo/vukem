@@ -54,8 +54,8 @@ func testLimitPer(ctx context.Context, t *testing.T, db *database.DB) {
 
 	var have [][]string
 
-	for _, a := range got {
-		bs, err := a.Books.Get()
+	for i := range got {
+		bs, err := got[i].Books.Get()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -90,8 +90,8 @@ func testLimitPer(ctx context.Context, t *testing.T, db *database.DB) {
 
 	var names [][]string
 
-	for _, b := range withTags {
-		ts, err := b.Tags.Get()
+	for i := range withTags {
+		ts, err := withTags[i].Tags.Get()
 		if err != nil {
 			t.Fatal(err)
 		}

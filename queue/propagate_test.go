@@ -45,6 +45,8 @@ func TestPropagatedValuesReachTheJobOnEveryDriver(t *testing.T) {
 		"sync":   func(*testing.T) queue.Driver { return queue.Sync{} },
 		"memory": func(*testing.T) queue.Driver { return queue.NewMemory() },
 		"database": func(t *testing.T) queue.Driver {
+			t.Helper()
+
 			return newDatabaseDriver(t, openSQLite(t), queue.DatabaseOptions{})
 		},
 	}

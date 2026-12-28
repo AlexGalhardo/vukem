@@ -114,7 +114,12 @@ func setupBindDB(t *testing.T) (*database.DB, context.Context) {
 		)`,
 		`CREATE TABLE bind_uuid_items (id TEXT PRIMARY KEY, name TEXT NOT NULL)`,
 		`CREATE TABLE bind_ulid_items (id CHAR(26) PRIMARY KEY, name TEXT NOT NULL)`,
-		`CREATE TABLE bind_composites (user_id INTEGER NOT NULL, item_id INTEGER NOT NULL, code TEXT NOT NULL, PRIMARY KEY (user_id, item_id))`,
+		`CREATE TABLE bind_composites (
+			user_id INTEGER NOT NULL,
+			item_id INTEGER NOT NULL,
+			code TEXT NOT NULL,
+			PRIMARY KEY (user_id, item_id)
+		)`,
 	} {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
 			t.Fatal(err)
@@ -139,7 +144,9 @@ func TestFromParamIntAndByColumn(t *testing.T) {
 	}
 
 	// Primary key lookup.
-	got, err := orm.FromParam[bindPost](mapParams{ctx: ctx, values: map[string]string{"post": strconv.FormatInt(p1.ID, 10)}}, db, "post")
+	p1Params := mapParams{ctx: ctx, values: map[string]string{"post": strconv.FormatInt(p1.ID, 10)}}
+
+	got, err := orm.FromParam[bindPost](p1Params, db, "post")
 	if err != nil || got.Title != "Hello Go" {
 		t.Fatalf("FromParam(id) = %+v, %v", got, err)
 	}
@@ -173,7 +180,9 @@ func TestFromParamIntAndByColumn(t *testing.T) {
 		t.Fatalf("FromParam(trashed) = %v, want ErrNotFound", err)
 	}
 
-	if trashed, err := orm.QueryOf[bindPost](db).WithTrashed().FromParam(p2Params, "post"); err != nil || trashed.ID != p2.ID {
+	if trashed, err := orm.QueryOf[bindPost](db).WithTrashed().FromParam(
+		p2Params, "post",
+	); err != nil || trashed.ID != p2.ID {
 		t.Fatalf("WithTrashed.FromParam = %+v, %v", trashed, err)
 	}
 
@@ -345,7 +354,9 @@ func TestSecurity_A01_FromParamScopedQueryIsolatesTenants(t *testing.T) {
 	db, ctx := setupBindDB(t)
 
 	acmePost := bindPost{TenantID: "acme", Slug: "acme-doc", Title: "Acme Secret", Published: true}
-	globexPost := bindPost{TenantID: "globex", Slug: "globex-doc", Title: "Globex Secret", Published: true, Featured: true}
+	globexPost := bindPost{
+		TenantID: "globex", Slug: "globex-doc", Title: "Globex Secret", Published: true, Featured: true,
+	}
 
 	for _, p := range []*bindPost{&acmePost, &globexPost} {
 		if err := orm.Create(ctx, db, p); err != nil {

@@ -271,7 +271,8 @@ func (r relation) countable() bool {
 // through or morph relation without its keys and on a count field that does
 // not name a relation WithCount supports.
 func (m *meta) checkRelations(rt reflect.Type) {
-	for _, r := range m.relations {
+	for name := range m.relations {
+		r := m.relations[name]
 		if _, ok := m.byColumn[r.fk]; r.kind == relBelongsTo && !ok {
 			panic(fmt.Sprintf("orm: %s.%s needs a %q column (or an orm:\"fk:...\" tag)", rt, r.name, r.fk))
 		}

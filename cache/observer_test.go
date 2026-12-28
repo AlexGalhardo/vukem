@@ -88,7 +88,9 @@ func TestObserverSeesEveryOperation(t *testing.T) {
 
 	check("Pull", seenEvent{Op: cache.OpGet, Key: "a", Hit: true}, seenEvent{Op: cache.OpForget, Key: "a"})
 
-	if _, err := cache.Remember(ctx, c, "r", time.Minute, func(context.Context) (int, error) { return 1, nil }); err != nil {
+	if _, err := cache.Remember(
+		ctx, c, "r", time.Minute, func(context.Context) (int, error) { return 1, nil },
+	); err != nil {
 		t.Fatal(err)
 	}
 
@@ -136,7 +138,11 @@ func TestObserverSeesFlexible(t *testing.T) {
 	}
 
 	// The key is the caller's, not the one Flexible stores under.
-	want := []seenEvent{{Op: cache.OpGet, Key: "k"}, {Op: cache.OpPut, Key: "k"}, {Op: cache.OpGet, Key: "k", Hit: true}}
+	want := []seenEvent{
+		{Op: cache.OpGet, Key: "k"},
+		{Op: cache.OpPut, Key: "k"},
+		{Op: cache.OpGet, Key: "k", Hit: true},
+	}
 	if diff := cmp.Diff(want, rec.take()); diff != "" {
 		t.Errorf("Flexible events (-want +got):\n%s", diff)
 	}

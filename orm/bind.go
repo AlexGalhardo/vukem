@@ -156,7 +156,11 @@ func parseParamValue(raw string, fd field, requireULID bool) (any, bool) {
 
 	if reflect.PointerTo(typ).Implements(textUnmarshalerType) {
 		ptr := reflect.New(typ)
-		u := ptr.Interface().(encoding.TextUnmarshaler)
+
+		u, ok := ptr.Interface().(encoding.TextUnmarshaler)
+		if !ok {
+			return nil, false
+		}
 
 		if err := u.UnmarshalText([]byte(raw)); err != nil {
 			return nil, false

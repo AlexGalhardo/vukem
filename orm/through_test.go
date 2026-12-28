@@ -14,12 +14,12 @@ import (
 )
 
 type thCountry struct {
-	ID   int64 `db:"id"`
-	Name string
+	ID   int64  `json:"ID"`
+	Name string `json:"Name"`
 
-	Posts     HasManyThrough[thPost, thUser] `json:"posts,omitzero"      orm:"fk:country_id,through_fk:user_id"`
-	TopPost   HasOneThrough[thPost, thUser]  `json:"top_post,omitzero"   orm:"fk:country_id,through_fk:user_id"`
-	PostCount int64                          `json:"post_count"          orm:"count:Posts"`
+	Posts     HasManyThrough[thPost, thUser] `json:"posts,omitzero"    orm:"fk:country_id,through_fk:user_id"`
+	TopPost   HasOneThrough[thPost, thUser]  `json:"top_post,omitzero" orm:"fk:country_id,through_fk:user_id"`
+	PostCount int64                          `json:"post_count"        orm:"count:Posts"`
 }
 
 func (thCountry) Table() string { return "th_countries" }
@@ -156,7 +156,7 @@ func postTitles(t *testing.T, countries []thCountry) []string {
 	return out
 }
 
-func countryNames(t *testing.T, ctx context.Context, q Query[thCountry]) []string {
+func countryNames(ctx context.Context, t *testing.T, q Query[thCountry]) []string {
 	t.Helper()
 
 	names, err := q.OrderBy("id", Asc).Pluck[string](ctx, "name")
@@ -275,7 +275,7 @@ func TestHasManyThroughFilters(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		if diff := cmp.Diff(tt.want, countryNames(t, ctx, tt.q)); diff != "" {
+		if diff := cmp.Diff(tt.want, countryNames(ctx, t, tt.q)); diff != "" {
 			t.Errorf("%s (-want +got):\n%s", tt.name, diff)
 		}
 	}
@@ -484,7 +484,7 @@ func TestSecurity_A01_HasThroughKeepsScope(t *testing.T) {
 
 	scope := func(q Query[thCountry]) Query[thCountry] { return q.Where("name", "pt") }
 
-	got := countryNames(t, ctx, QueryOf[thCountry](db).Scope(scope).
+	got := countryNames(ctx, t, QueryOf[thCountry](db).Scope(scope).
 		WhereHas("Posts", func(q Query[thPost]) Query[thPost] {
 			return q.Where("views", ">", 0).OrWhere("views", "<", 1000)
 		}))

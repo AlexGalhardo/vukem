@@ -490,39 +490,9 @@ type options struct {
 // New builds an App: it loads and validates configuration and registers
 // providers. It refuses insecure configuration (see docs/security.md, A02).
 func New(opts ...Option) (*App, error) {
-	o := options{kind: KindWeb}
-
-	for _, opt := range opts {
-		if err := opt(&o); err != nil {
-			return nil, err
-		}
-	}
-
-	src, err := appSource(&o)
+	o, src, cfg, err := loadAppConfig(opts)
 	if err != nil {
 		return nil, err
-	}
-
-	if o.envDefaults != nil {
-		src.SetDefaults(o.envDefaults)
-	}
-
-	cfg, err := config.Load[Config](src)
-	if err != nil {
-		return nil, err
-	}
-
-	if o.name != "" && src.Get("APP_NAME") == "" {
-		cfg.Name = o.name
-	}
-
-	cfg.Devtools = cfg.Devtools || o.devtools
-
-	for _, fn := range o.validate {
-		probe := &App{Config: cfg, Source: src, Kind: o.kind, Version: o.version}
-		if err := fn(probe); err != nil {
-			return nil, fmt.Errorf("vukem: validate: %w", err)
-		}
 	}
 
 	key, proxies, previous, err := checkBootConfig(&cfg, src, &o)
@@ -624,51 +594,98 @@ func New(opts ...Option) (*App, error) {
 	app.warnProxiesAndHSTS()
 	routes = app.Router
 
-	// Before the providers run, so a provider's AddHealthCheck with the
-	// same name replaces a build-time one rather than the other way round.
-	for _, hc := range o.healthChecks {
-		app.AddHealthCheck(hc.name, hc.check)
-	}
-
-	if dt != nil {
-		app.enableDevtools(dt)
-	}
-
-	app.attachLogging(logs)
-	app.initEvents(&o, dt)
-
-	if err := app.initBackground(); err != nil {
+	if err := app.initSubsystems(&o, dt, logs); err != nil {
 		return nil, err
-	}
-
-	if err := app.addServeRunners(&o); err != nil {
-		return nil, err
-	}
-
-	if err := app.initFrontend(&o); err != nil {
-		return nil, err
-	}
-
-	if err := app.initViews(&o); err != nil {
-		return nil, err
-	}
-
-	if err := app.registerProvidersAndRoutes(&o); err != nil {
-		return nil, err
-	}
-
-	for _, c := range o.earlyCommands {
-		app.AddCommand(c)
-	}
-
-	app.bootRoutes = o.bootRoutes
-	if app.Kind == KindWarmup {
-		if err := app.addBootRoutes(); err != nil {
-			return nil, err
-		}
 	}
 
 	return app, nil
+}
+
+func loadAppConfig(opts []Option) (options, *config.Source, Config, error) {
+	o := options{kind: KindWeb}
+
+	for _, opt := range opts {
+		if err := opt(&o); err != nil {
+			return options{}, nil, Config{}, err
+		}
+	}
+
+	src, err := appSource(&o)
+	if err != nil {
+		return options{}, nil, Config{}, err
+	}
+
+	if o.envDefaults != nil {
+		src.SetDefaults(o.envDefaults)
+	}
+
+	cfg, err := config.Load[Config](src)
+	if err != nil {
+		return options{}, nil, Config{}, err
+	}
+
+	if o.name != "" && src.Get("APP_NAME") == "" {
+		cfg.Name = o.name
+	}
+
+	cfg.Devtools = cfg.Devtools || o.devtools
+
+	for _, fn := range o.validate {
+		probe := &App{Config: cfg, Source: src, Kind: o.kind, Version: o.version}
+		if err := fn(probe); err != nil {
+			return options{}, nil, Config{}, fmt.Errorf("vukem: validate: %w", err)
+		}
+	}
+
+	return o, src, cfg, nil
+}
+
+func (a *App) initSubsystems(o *options, dt *devtools.Devtools, logs appLogging) error {
+	// Before the providers run, so a provider's AddHealthCheck with the
+	// same name replaces a build-time one rather than the other way round.
+	for _, hc := range o.healthChecks {
+		a.AddHealthCheck(hc.name, hc.check)
+	}
+
+	if dt != nil {
+		a.enableDevtools(dt)
+	}
+
+	a.attachLogging(logs)
+	a.initEvents(o, dt)
+
+	if err := a.initBackground(); err != nil {
+		return err
+	}
+
+	if err := a.addServeRunners(o); err != nil {
+		return err
+	}
+
+	if err := a.initFrontend(o); err != nil {
+		return err
+	}
+
+	if err := a.initViews(o); err != nil {
+		return err
+	}
+
+	if err := a.registerProvidersAndRoutes(o); err != nil {
+		return err
+	}
+
+	for _, c := range o.earlyCommands {
+		a.AddCommand(c)
+	}
+
+	a.bootRoutes = o.bootRoutes
+	if a.Kind == KindWarmup {
+		if err := a.addBootRoutes(); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // appSource is the WithSource source, or the one loaded from the WithEnv

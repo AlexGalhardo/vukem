@@ -29,7 +29,8 @@ func TestRunRunsEveryFunction(t *testing.T) {
 		return nil
 	}
 
-	if err := task.Run(t.Context(), count, count, count); err != nil {
+	fns := []func(context.Context) error{count, count, count}
+	if err := task.Run(t.Context(), fns...); err != nil {
 		t.Fatalf("Run() = %v, want nil", err)
 	}
 
@@ -86,7 +87,9 @@ func TestFirstErrorCancelsTheOthersAndWaits(t *testing.T) {
 			return errBoom
 		}
 
-		err := task.Run(t.Context(), waits, waits, fails)
+		fns := []func(context.Context) error{waits, waits, fails}
+
+		err := task.Run(t.Context(), fns...)
 		if !errors.Is(err, errBoom) || errors.Is(err, context.Canceled) {
 			t.Errorf("Run() = %v, want only %v", err, errBoom)
 		}
@@ -104,17 +107,17 @@ func TestFirstErrorCancelsTheOthersAndWaits(t *testing.T) {
 func TestContextIsCancelledWhenTheCallReturns(t *testing.T) {
 	t.Parallel()
 
-	var kept context.Context
+	var ctxErr func() error
 
 	err := task.Run(t.Context(), func(ctx context.Context) error {
-		kept = ctx
+		ctxErr = ctx.Err
 		return nil
 	})
 	if err != nil {
 		t.Fatalf("Run() = %v, want nil", err)
 	}
 
-	if kept.Err() == nil {
+	if ctxErr() == nil {
 		t.Error("the context is still live after Run returned")
 	}
 }

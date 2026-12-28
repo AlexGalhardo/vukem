@@ -139,7 +139,9 @@ func jsonScalar(value any) (jsonValue, error) {
 			kind = "time.Time (format it as the document stores it)"
 		}
 
-		return jsonValue{}, fmt.Errorf("orm: a JSON comparison needs a scalar (string, bool, number or nil), not %s", kind)
+		return jsonValue{}, fmt.Errorf(
+			"orm: a JSON comparison needs a scalar (string, bool, number or nil), not %s", kind,
+		)
 	}
 }
 
@@ -182,7 +184,9 @@ type jsonTarget struct {
 
 func (q Query[T]) jsonTarget(colName, path string) (jsonTarget, error) {
 	if q.ex == nil {
-		return jsonTarget{}, errors.New("orm: JSON predicates need the executor's dialect; build the query with QueryOf")
+		return jsonTarget{}, errors.New(
+			"orm: JSON predicates need the executor's dialect; build the query with QueryOf",
+		)
 	}
 
 	if err := checkDialect(q.ex); err != nil {

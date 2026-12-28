@@ -75,8 +75,8 @@ func Sent[N Notification](f *Fake) []N {
 
 	var out []N
 
-	for _, r := range recs {
-		if v, ok := r.Notification.(N); ok {
+	for i := range recs {
+		if v, ok := recs[i].Notification.(N); ok {
 			out = append(out, v)
 		}
 	}
@@ -90,12 +90,12 @@ func SentTo[N Notification](f *Fake, userID string) []N {
 
 	var out []N
 
-	for _, r := range recs {
-		if r.UserID != userID {
+	for i := range recs {
+		if recs[i].UserID != userID {
 			continue
 		}
 
-		if v, ok := r.Notification.(N); ok {
+		if v, ok := recs[i].Notification.(N); ok {
 			out = append(out, v)
 		}
 	}

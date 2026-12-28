@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,7 +27,7 @@ type Middleware func(ctx context.Context, next func(context.Context) error) erro
 //		queue.Throttle(limiter, "openai"),
 //	))
 func Use(mw ...Middleware) Option {
-	return func(o *options) { o.middleware = append(o.middleware[:len(o.middleware):len(o.middleware)], mw...) }
+	return func(o *options) { o.middleware = append(slices.Clip(o.middleware), mw...) }
 }
 
 // MaxDeferral is how long [Throttle] and [WithoutOverlapping] can hold a job back without using its attempts,

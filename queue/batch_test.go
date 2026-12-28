@@ -54,6 +54,8 @@ func batchDrivers(t *testing.T) map[string]func(t *testing.T) (queue.Driver, *fa
 			return d, clk
 		},
 		"database": func(t *testing.T) (queue.Driver, *fakeClock) {
+			t.Helper()
+
 			clk := &fakeClock{now: time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)}
 			d := newDatabaseDriver(t, openSQLite(t), queue.DatabaseOptions{Now: clk.Now})
 			return d, clk
@@ -678,7 +680,9 @@ func TestBatchPruneKeepsActiveAndRecent(t *testing.T) {
 			q := queue.New(d, slog.New(slog.DiscardHandler))
 			q.SetClock(clk.Now)
 
-			if err := q.Register(queue.Handle(func(_ context.Context, _ batchWorkJob) error { return nil })); err != nil {
+			if err := q.Register(
+				queue.Handle(func(_ context.Context, _ batchWorkJob) error { return nil }),
+			); err != nil {
 				t.Fatal(err)
 			}
 
@@ -853,9 +857,11 @@ func TestBatchSyncInlineAndUnsupported(t *testing.T) {
 		t.Errorf("Sync failure order (-want +got):\n%s", diff)
 	}
 
-	if _, err := q.DispatchBatch(t.Context(), queue.Batch{Jobs: []queue.Job{batchWorkJob{}}}, queue.Delay(time.Second)); !errors.Is(
-		err, queue.ErrInlineDelay,
-	) {
+	if _, err := q.DispatchBatch(
+		t.Context(),
+		queue.Batch{Jobs: []queue.Job{batchWorkJob{}}},
+		queue.Delay(time.Second),
+	); !errors.Is(err, queue.ErrInlineDelay) {
 		t.Errorf("DispatchBatch(Sync, Delay) = %v, want ErrInlineDelay", err)
 	}
 

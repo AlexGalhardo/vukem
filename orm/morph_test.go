@@ -49,8 +49,8 @@ type morphArticle struct {
 	ID           int64                       `db:"id"`
 	Title        string                      `db:"title"`
 	Comments     orm.MorphMany[morphComment] `json:"comments,omitzero" orm:"type:commentable_type,fk:commentable_id"`
-	Cover        orm.MorphOne[morphImage]    `json:"cover,omitzero" orm:"type:owner_type,fk:owner_id"`
-	CommentCount int64                       `json:"comment_count" orm:"count:Comments"`
+	Cover        orm.MorphOne[morphImage]    `json:"cover,omitzero"    orm:"type:owner_type,fk:owner_id"`
+	CommentCount int64                       `json:"comment_count"     orm:"count:Comments"`
 }
 
 func (morphArticle) Table() string     { return "m_articles" }
@@ -60,8 +60,8 @@ type morphVideo struct {
 	ID           int64                       `db:"id"`
 	Title        string                      `db:"title"`
 	Comments     orm.MorphMany[morphComment] `json:"comments,omitzero" orm:"type:commentable_type,fk:commentable_id"`
-	Cover        orm.MorphOne[morphImage]    `json:"cover,omitzero" orm:"type:owner_type,fk:owner_id"`
-	CommentCount int64                       `json:"comment_count" orm:"count:Comments"`
+	Cover        orm.MorphOne[morphImage]    `json:"cover,omitzero"    orm:"type:owner_type,fk:owner_id"`
+	CommentCount int64                       `json:"comment_count"     orm:"count:Comments"`
 }
 
 func (morphVideo) Table() string     { return "m_videos" }

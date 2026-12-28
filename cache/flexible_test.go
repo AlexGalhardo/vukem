@@ -82,16 +82,16 @@ func TestFlexibleRefreshesOnceForManyReaders(t *testing.T) {
 		// Two caches on one store stand for two processes.
 		caches := []*cache.Cache{cache.New(store, "app:"), cache.New(store, "app:")}
 
-		var calls atomic.Int64
+		var n counter
 
 		release := make(chan struct{})
-		slow := func(context.Context) (int64, error) {
-			n := calls.Add(1)
-			if n > 1 {
+		slow := func(ctx context.Context) (int64, error) {
+			v, err := n.next(ctx)
+			if v > 1 {
 				<-release
 			}
 
-			return n, nil
+			return v, err
 		}
 
 		flexible(t, caches[0], slow)
@@ -110,7 +110,7 @@ func TestFlexibleRefreshesOnceForManyReaders(t *testing.T) {
 		wg.Wait() // no reader waits for the refresh
 		synctest.Wait()
 
-		if got := calls.Load(); got != 2 {
+		if got := n.calls.Load(); got != 2 {
 			t.Errorf("fn ran %d times, want 2: the first value and one refresh", got)
 		}
 
@@ -163,16 +163,16 @@ func TestFlexibleReaderOfAnExpiredValueJoinsTheRefresh(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := cache.New(cache.NewMemory(100), "")
 
-		var calls atomic.Int64
+		var n counter
 
 		release := make(chan struct{})
-		slow := func(context.Context) (int64, error) {
-			n := calls.Add(1)
-			if n > 1 {
+		slow := func(ctx context.Context) (int64, error) {
+			v, err := n.next(ctx)
+			if v > 1 {
 				<-release
 			}
 
-			return n, nil
+			return v, err
 		}
 
 		flexible(t, c, slow)
@@ -186,8 +186,8 @@ func TestFlexibleReaderOfAnExpiredValueJoinsTheRefresh(t *testing.T) {
 		synctest.Wait()
 		close(release)
 
-		if v := <-got; v != 2 || calls.Load() != 2 {
-			t.Errorf("got %d after %d calls, want the refreshed 2 after 2", v, calls.Load())
+		if v := <-got; v != 2 || n.calls.Load() != 2 {
+			t.Errorf("got %d after %d calls, want the refreshed 2 after 2", v, n.calls.Load())
 		}
 
 		synctest.Wait()
