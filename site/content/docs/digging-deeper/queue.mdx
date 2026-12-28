@@ -215,6 +215,21 @@ Backoff functions:
 - `queue.Jitter(fn, fraction)` spreads any of the above by up to ±`fraction` (`0.2` is ±20%), so many jobs that failed together do not retry at the same instant: `queue.Backoff(queue.Jitter(queue.Exponential(time.Second), 0.2))`.
 - Any `func(attempt int) time.Duration` you write.
 
+**The delay the service asks for.** An API that answers `429 Too Many Requests` says when to come back. Return `queue.RetryAfter` with that delay, and it replaces the backoff of this attempt:
+
+```go title="app/jobs/transcribe.go"
+if res.StatusCode == http.StatusTooManyRequests {
+	return queue.RetryAfter(wait,
+		fmt.Errorf("transcribe chunk %d: rate limited", j.Chunk))
+}
+```
+
+- The attempt still counts. After the last retry the job moves to the failed jobs, whatever the delay.
+- `queue.ErrPermanent` wins when the error carries both.
+- A negative delay means now. A delay above `queue.MaxRetryAfter` (24 hours) is cut to it, so a broken header cannot park a job for years.
+- `errors.Is` and `errors.As` still find your error, and your own wrapping keeps the delay.
+- `sync` has no retries: `Dispatch` returns the error.
+
 **Timeouts.** Each attempt runs with a [`context.WithTimeout`](https://pkg.go.dev/context#WithTimeout) of the job's timeout. When it expires, `ctx.Done()` closes and `ctx.Err()` returns `context.DeadlineExceeded`. Go cannot stop a goroutine from the outside, so a handler that ignores `ctx` keeps running past its timeout: pass `ctx` to every query and HTTP call.
 
 **Panics.** A panic in a handler is recovered and becomes the attempt's error (`panic: <value>` followed by the stack trace), so it is retried like any other failure and never kills the worker.

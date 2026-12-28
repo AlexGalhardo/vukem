@@ -1,6 +1,6 @@
 # 001: Queue: `RetryAfter`, a delay chosen by the handler
 
-- **Status:** in progress
+- **Status:** done
 - **Track:** Queue
 - **Effort:** S
 - **Depends on:** none
@@ -30,3 +30,7 @@ return queue.RetryAfter(wait, fmt.Errorf("transcribe chunk %d: %w", n, err))
 - The delay reaches `Release` on the memory, database and Redis drivers; the sync driver's behaviour is defined and tested.
 - The last attempt goes to the failed jobs, whatever the delay.
 - `errors.Is` and `errors.As` find the cause.
+
+## Result
+
+As designed. The error type is exported (`*queue.RetryAfterError`) and the maximum is `queue.MaxRetryAfter`, 24 hours. The Redis driver needed no change: it stores `AvailableAt` on `Release` already. Its integration suite, which runs the new conformance case, was not executed here (no server).

@@ -81,3 +81,14 @@ func ExampleFake() {
 	}
 	// Output: dispatched order 7
 }
+
+// A handler that knows when to come back says so: the delay replaces the
+// backoff of this attempt, which still counts.
+func ExampleRetryAfter() {
+	err := queue.RetryAfter(30*time.Second, errors.New("429 too many requests"))
+
+	if e, ok := errors.AsType[*queue.RetryAfterError](err); ok {
+		fmt.Println(e.Delay, e)
+	}
+	// Output: 30s 429 too many requests
+}
