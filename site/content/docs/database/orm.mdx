@@ -823,6 +823,42 @@ minutes := post.Meta.V.ReadingMinutes
 
 NULL reads as the zero value of `T`. In API output the field encodes as the plain value, not as `{"V":...}`.
 
+### Filtering inside a JSON column
+
+`WhereJSON` compares one value of the document. `WhereJSONContains` looks for an element of an array. Both check the column against the model and bind the value.
+
+```go title="app/controllers/post_controller.go"
+posts, err := orm.QueryOf[models.Post](db).
+	WhereJSON("meta", "reading_minutes", "<=", 5).
+	WhereJSONContains("meta", "keywords", "go").
+	Get(ctx)
+```
+
+The path is object keys separated by dots (`"video.codec"`). A key holds ASCII letters, digits, `_` and `-`, and does not start with a digit or `-`. `""` means the whole document.
+
+The meaning is the same on SQLite, PostgreSQL and MySQL:
+
+- Types are strict: `1` does not equal `"1"`, and `true` does not equal `"true"`.
+- `nil` matches a missing key, a JSON `null` and a `NULL` column.
+- `!=` matches only a value that is present, not `null` and different.
+- `<`, `<=`, `>` and `>=` compare numbers with numbers and strings with strings.
+- Strings are exact: case and trailing spaces count.
+
+`LIKE`, array positions and objects as values are not supported. Use `WhereRaw` for them.
+
+A JSON predicate scans the table unless an index matches it. Add the index in a migration with `s.Raw`:
+
+```go title="database/migrations/2026_12_28_000000_index_post_meta.go"
+// SQLite
+s.Raw(`CREATE INDEX posts_minutes ON posts (json_extract(meta, '$."reading_minutes"'))`)
+
+// PostgreSQL
+s.Raw(`CREATE INDEX posts_keywords ON posts
+	USING gin ((jsonb_extract_path(meta::jsonb, 'keywords')))`)
+```
+
+The [database design notes](https://github.com/AlexGalhardo/vukem/blob/main/docs/database.md#json-predicates) show the SQL of each dialect and the indexes for MySQL.
+
 ### Encrypted columns
 
 Some data must be unreadable even to someone who copies the database: an API key a user saved, private notes. `orm.Encrypted[T]` stores `T` as JSON encrypted with the app key (AES-256-GCM through `app.Crypt`):
