@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.50.0] - 2026-11-25
+## [0.50.0] - 2026-12-28
 
 ### Added
 
@@ -16,14 +16,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **z:** Let control characters reach the rules with AllowControl and rawtext ([4f02e02](https://github.com/AlexGalhardo/vukem/commit/4f02e027bfae564a93f903e72fb3765e0af099b5))
 - **schema:** Change one SQLite CHECK with ReplaceCheck ([e0aafa1](https://github.com/AlexGalhardo/vukem/commit/e0aafa160e4fab5c33eb9f1b11ae572042d39b09))
 - **schema:** Keep a Deferred migration pending until Migrator.RunDeferred ([082e8d9](https://github.com/AlexGalhardo/vukem/commit/082e8d95337e7b5d5e3983854b51d19afa1ca9e0))
+- **site:** Serve the docs from alexgalhardo.github.io/vukem ([e35d4ee](https://github.com/AlexGalhardo/vukem/commit/e35d4eefd3792293848f55135c4336e3f8b90acc))
+- **queue:** Let a handler choose the delay of its next attempt with RetryAfter ([70ee6dd](https://github.com/AlexGalhardo/vukem/commit/70ee6dd7ac3222eec73e25f2c3bcfb09e7357c8a))
+- **queue:** Add job middleware with Use, Throttle and WithoutOverlapping ([383abfe](https://github.com/AlexGalhardo/vukem/commit/383abfebed4a51ce5f5947c69aebad9e53e19cbf))
+- **task:** Add concurrent work with cancellation in the task package ([0d10c4f](https://github.com/AlexGalhardo/vukem/commit/0d10c4f22c1e254be514deade30b6bb67a5b2d8a))
+- **queue:** Carry chosen values of the dispatch context into the job ([d954a5f](https://github.com/AlexGalhardo/vukem/commit/d954a5f5e8acadaab229e4dd8dffc4287ad44a02))
+- Add vukem.Tick for repeated work inside the process ([fc61e0f](https://github.com/AlexGalhardo/vukem/commit/fc61e0ff8cb2f56f42508cd141cbbdad23410d4d))
+- **queue:** Add job chains that store the next step atomically ([4634475](https://github.com/AlexGalhardo/vukem/commit/4634475da6e4ab040ea5c062acabf031c047be90))
+- **cache:** Add Flexible, stale while revalidate ([45b6081](https://github.com/AlexGalhardo/vukem/commit/45b6081fbcf83fd5f2e1ae4e32b2816bb9578b28))
+- **queue:** Collapse a burst of dispatches with Debounce ([2dbe785](https://github.com/AlexGalhardo/vukem/commit/2dbe7854710b844fdbb866c1ae685f449dfc5943))
+- **schedule:** Add EverySeconds for sub-minute intervals ([d7cc93e](https://github.com/AlexGalhardo/vukem/commit/d7cc93e719322cee749540e46a6678a324e8d499))
+- **testing:** Add test fakes for httpclient, notify, broadcast and contrib/engine ([730b47a](https://github.com/AlexGalhardo/vukem/commit/730b47a8d6a1f43fed415d7c98dc899b0eb8d05b))
+- **orm:** Filter on values inside JSON columns ([f27378d](https://github.com/AlexGalhardo/vukem/commit/f27378d4639a7d8256e6dbd4fabac1b310305419))
+- **orm:** Limit the rows of each parent in eager loading ([6c4a3a1](https://github.com/AlexGalhardo/vukem/commit/6c4a3a1aae856b2923f17f14fb33805e520c4015))
+- **orm:** Add has-one-through and has-many-through relations ([f579b49](https://github.com/AlexGalhardo/vukem/commit/f579b49d51976756914a222eda80f5f81f4a3301))
+- **otel:** Trace the cache and link jobs to their request ([b18cb49](https://github.com/AlexGalhardo/vukem/commit/b18cb4904eb6f661282853aa154d0acedf80c0ad))
+- **websocket:** Add Pusher Channels protocol v7 handler and auth endpoint ([313602b](https://github.com/AlexGalhardo/vukem/commit/313602b2f02c25b3a410a7aabcecf65e15e6116e))
+- **inertia:** Add Inertia v3 live props and polling guide ([d6a361f](https://github.com/AlexGalhardo/vukem/commit/d6a361ff4b7d2e7f734566df1e46ee01cc08d6ee))
+- **database:** Add read replicas with sticky reads and failover ([ba97d6b](https://github.com/AlexGalhardo/vukem/commit/ba97d6bd3283ef43358dd0bddf96da14888b8a22))
+- **orm:** Add polymorphic MorphMany, MorphOne, and MorphParent relations ([3ec3c0e](https://github.com/AlexGalhardo/vukem/commit/3ec3c0ef1df2d9431a8d4fe0c51250e81146afc4))
+- **api:** Share OpenAPI document hook across serve, export, and codegen ([55adf80](https://github.com/AlexGalhardo/vukem/commit/55adf806100caf2ff6781e19da90376831cdea28))
 
 ### Fixed
 
 - **api:** Let a service recognize an over-limit RawBody with errors.As ([e85977d](https://github.com/AlexGalhardo/vukem/commit/e85977d5bdcf1033e6dbb010fed6399cacbc5bc6))
+- **cli:** Pin the clock in the finance scaffold card test ([931577c](https://github.com/AlexGalhardo/vukem/commit/931577c5b6d5d762ca640c35d9ef6b026027f696))
+- **queue:** Detect MySQL id clashes via UniqueViolation under clientFoundRows ([5cc2c05](https://github.com/AlexGalhardo/vukem/commit/5cc2c0509d30279ea2e3da48019142a9bb8ce156))
+- **orm:** Disable HTML escaping in JSON.Value for MariaDB JSON_CONTAINS ([21de300](https://github.com/AlexGalhardo/vukem/commit/21de3009020b0fd9c0817a72e589111908b5009d))
+- **codegen:** Record the OpenAPI prefix in generated clients and stale errors ([cbc156f](https://github.com/AlexGalhardo/vukem/commit/cbc156f22ddf3485d58746b4413737b89254c9ad))
 
 ### Security
 
 - **BREAKING:** **z:** Write an unsafe caller key as ? in validation paths ([bbcbec8](https://github.com/AlexGalhardo/vukem/commit/bbcbec85d2452237b64800401c86acdf9f0e5af5))
+- **deps:** Require go 1.27.5 in every module ([b48000b](https://github.com/AlexGalhardo/vukem/commit/b48000bc4c66b7545e15f7c14669b768a4beaa40))
+- **queue:** Never run a job without its propagated values, and scope Unique by them ([2a52068](https://github.com/AlexGalhardo/vukem/commit/2a520688bb93565e0bbebb878658fc5798d7bba4))
+- Add app.Background for work after the response ([3666eb3](https://github.com/AlexGalhardo/vukem/commit/3666eb3f6003bb30dc52978bb95136f00eda0f5f))
+- **queue:** Clear stale meta when replacing a debounced job ([e4ad36c](https://github.com/AlexGalhardo/vukem/commit/e4ad36cc88cfd6e4011469d6e0c09f3260cbb2b8))
+- **mail:** Add Failover transport across mail providers ([86b4437](https://github.com/AlexGalhardo/vukem/commit/86b44371e13176b5565d3ee1faad62e0a5af30c2))
+- **orm:** Add explicit route model binding with FromParam ([245db73](https://github.com/AlexGalhardo/vukem/commit/245db73d8b2f5acd9d825a17198a98838de88f39))
+- **queue:** Add tracked job batches with atomic counters and callbacks ([cba3c80](https://github.com/AlexGalhardo/vukem/commit/cba3c80e397b2b502c1dfb4e33f0d214c584811b))
+- **workflow:** Add experimental durable workflows module in contrib/workflow ([92dafbc](https://github.com/AlexGalhardo/vukem/commit/92dafbcc3e54e4ad50e0d49b1f55a7efb95d42c5))
+- **workflow:** Keep each run inside the tenant that started it ([171dafe](https://github.com/AlexGalhardo/vukem/commit/171dafeeef66d0e27d7b0607dbe5c74a0c6bdce2))
+- **auth:** Export RememberStore Issue, Redeem, and Revoke for non-HTTP sign-in ([004aafa](https://github.com/AlexGalhardo/vukem/commit/004aafa544ca967af192529bbd8f3b94fe0f64af))
+
+### build
+
+- **BREAKING:** **site:** Install and run the docs site with Bun 1.5 only ([dbe0c26](https://github.com/AlexGalhardo/vukem/commit/dbe0c26502b6fa47475ff1f3fdfdc5ba32e9c96c))
 
 ## [0.49.0] - 2026-11-23
 
