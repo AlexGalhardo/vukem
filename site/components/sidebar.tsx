@@ -5,6 +5,7 @@ import { Collapsible } from "@base-ui/react/collapsible";
 import { Link } from "@/components/link";
 import { ChevronRight } from "lucide-react";
 import type { NavGroup } from "@/lib/content";
+import { withoutBase } from "@/lib/site-path";
 import { t } from "@/lib/ui-text";
 import { versionOfPath } from "@/lib/versions";
 
@@ -36,7 +37,7 @@ function Item({ href, title, active, onNavigate }: { href: string; title: string
 function useBrowserPath(): string {
   const [path, setPath] = useState("");
   useEffect(() => {
-    const pathname = window.location.pathname;
+    const pathname = withoutBase(window.location.pathname, import.meta.env.BASE_URL);
     setPath(pathname.length > 1 ? pathname.replace(/\/$/, "") : pathname);
   }, []);
   return path;

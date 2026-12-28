@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { CornerDownLeft, FileText, Hash, Search } from "lucide-react";
 import type { SearchEntry } from "@/lib/search";
-import { withTrailingSlash } from "@/lib/trailing-slash";
+import { sitePath } from "@/lib/site-path";
 
 type Result = SearchEntry & { score: number };
 
@@ -73,7 +73,7 @@ export function SearchDialog({ open, onOpenChange: setOpen }: { open: boolean; o
   const load = useCallback(() => {
     if (index) return;
     setFailed(false);
-    fetch("/search-index.json")
+    fetch(sitePath("/search-index.json"))
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((data: SearchEntry[]) => setIndex(data))
       .catch(() => setFailed(true));
@@ -125,7 +125,7 @@ export function SearchDialog({ open, onOpenChange: setOpen }: { open: boolean; o
   const go = (r: Result | undefined) => {
     if (!r) return;
     onOpenChange(false);
-    window.location.assign(withTrailingSlash(r.href));
+    window.location.assign(sitePath(r.href));
   };
 
   const onInputKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
