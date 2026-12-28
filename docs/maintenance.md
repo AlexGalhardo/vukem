@@ -41,7 +41,7 @@ Vukem has one maintainer. GitHub does not let authors approve their own pull req
 
 After each [PLAN.md](PLAN.md) task group:
 
-1. Refresh `site/content/last-updated.json` (`npm run last-updated` in `site/`, full history) and commit it before tagging, so every page shows its real "Last updated" date. The lefthook pre-push job `doc dates` does this on every push that touches `site/content/`: it commits the refresh and stops the push, and the next `git push` carries it. Dates are author dates, so a rebase merge keeps them valid.
+1. Refresh `site/content/last-updated.json` (`bun run last-updated` in `site/`, full history) and commit it before tagging, so every page shows its real "Last updated" date. The lefthook pre-push job `doc dates` does this on every push that touches `site/content/`: it commits the refresh and stops the push, and the next `git push` carries it. Dates are author dates, so a rebase merge keeps them valid.
 2. Release through a PR as above; required checks green before the merge.
 3. Post-release, 15 minutes:
    - `gh run list --workflow release.yml` is green;
@@ -74,7 +74,7 @@ Some rules sit on top of that:
 - Every image stays on its major line, and `golang` also on its minor, which must match the `go` directive of `go.mod`; a Go minor bump is a toolchain decision made by hand. Alpine variants follow the newest alpine release the image publishes.
 - yarn stays on Classic 1.x, and Bun follows the `oven/bun` image tag.
 
-`-write` also rewrites the old version where `docs/*.md` and `site/content/docs/**/*.mdx` mention it next to the package name (`htmx 4.0.0`, `react-email@6.11.6`, `oven/bun:1.4.5-alpine`). `site/content/versions/` and `CHANGELOG.md` are history and never change. When a docs page changes, the workflow commits it and then runs `npm ci && npm run last-updated` in `site/`, in a second commit, because the date comes from git history.
+`-write` also rewrites the old version where `docs/*.md` and `site/content/docs/**/*.mdx` mention it next to the package name (`htmx 4.0.0`, `react-email@6.11.6`, `oven/bun:1.5.0-alpine`). `site/content/versions/` and `CHANGELOG.md` are history and never change. When a docs page changes, the workflow commits it and then runs `bun install --frozen-lockfile && bun run last-updated` in `site/`, in a second commit, because the date comes from git history.
 
 The workflow needs a way to open the pull request and to run the required checks on it. Pick one:
 

@@ -61,7 +61,7 @@ A change needed in the folder of another track goes in the report, not in the co
 
 - Code, tests and godoc, with an `Example` where it helps.
 - The design doc in `docs/`, a page or section in `site/content/docs/`, a row in `docs/api/review.md`, the decision in `docs/brainstorming.md`, and a row in `docs/security.md` for a new default.
-- `go build ./...`, `go vet ./...`, `gofmt -l`, `go test -count=1` for the packages touched and `go test -short -count=1 ./...`; modcheck and snippetcheck; `npm run check:mdx` in `site/`. The report shows the output and says what did not run.
+- `go build ./...`, `go vet ./...`, `gofmt -l`, `go test -count=1` for the packages touched and `go test -short -count=1 ./...`; modcheck and snippetcheck; `bun run check:mdx` in `site/`. The report shows the output and says what did not run.
 - One Conventional Commit for each plan, on the branch of the open release pull request. The maintainer reviews, pushes and merges.
 
 ## Out of scope

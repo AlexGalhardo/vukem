@@ -184,9 +184,9 @@ The template lives in `.config/cliff.toml` (git-cliff is called with `--config .
 | `secrets.yml` | push to `main`, PRs, weekly, manual | Betterleaks secret scan ([maintenance](maintenance.md#secret-scanning)) |
 | `downstream.yml`, `bench.yml` | manual | app canary build against this checkout; benchmarks for comparison with [performance.md](performance.md) |
 | `scorecard.yml` | push to `main`, weekly | OpenSSF Scorecard |
-| `site.yml` | push to `main` and PRs touching `site/**` or `CHANGELOG.md` | docs site `npm ci`, `test:site`, lint, `check:mdx`, `astro build`, and `Last updated` (`test:scripts` + `check:last-updated`) (every docs page, full git history) |
+| `site.yml` | push to `main` and PRs touching `site/**` or `CHANGELOG.md` | docs site `bun install --frozen-lockfile`, `test:site`, lint, `check:mdx`, `astro build`, and `Last updated` (`test:scripts` + `check:last-updated`) (every docs page, full git history) |
 | `docs-last-updated.yml` | every push to `main`, every PR, manual | `Last updated` for every docs page, so a missing date fails even when the PR does not touch `site/` |
-| Dependabot | weekly | `gomod` (all modules, prefix `build(deps)`), `npm` (`site/`), `docker` (`docs/media`), `github-actions` (prefix `ci`) |
+| Dependabot | weekly | `gomod` (all modules, prefix `build(deps)`), `bun` (`site/`), `docker` (`docs/media`), `github-actions` (prefix `ci`) |
 
 Workflows declare `permissions: contents: read` at the top; jobs widen it only for what they write. Every action is pinned by full commit SHA with a `# vX.Y.Z` comment (Dependabot bumps both), and tools fetched in workflows use exact versions (`govulncheck@v1.9.0`, `@redocly/cli@1.34.3`), never `@latest`.
 
@@ -317,7 +317,7 @@ Never quote a secret, a token or a full connection URL in the value part; name t
 | `task test:e2e` | the slow tests `-short` skips (CLI scaffolds compiled and booted) |
 | `task mod:check` / `task snippets:check` | nested modules resolve with `GOWORK=off` / site Go snippets type-check (both in `task ci`) |
 | `task secrets:scan` | Betterleaks over the git history |
-| `task site:build` | site `npm ci`, `test:site`, lint, `check:mdx`, build |
+| `task site:build` | site `bun install --frozen-lockfile`, `test:site`, lint, `check:mdx`, build |
 | `task test:race` | with `-race` |
 | `task test:integration` | integration tests |
 | `task cover` | coverage report + gate |

@@ -70,13 +70,15 @@ The site is English only (since v0.28). `/pt-br/...` URLs from the earlier Portu
 
 ## Workflow
 
+The site installs with Bun 1.5 only: `package.json` pins `bun@1.5.0`, `bun.lock` is the lockfile, and `scripts/require-bun.mjs` (a `preinstall` script) refuses another package manager. Node 24 is still needed: it runs Astro and the scripts, whose tests use `node --test`.
+
 ```sh
 cd site
-npm install
-npm run dev        # http://localhost:3000
-npm run build      # must pass before every release
-npm run lint
-npm run check:mdx  # every .mdx under content/; or: npm run check:mdx -- content/docs/basics/routing.mdx
+bun install
+bun run dev        # http://localhost:3000
+bun run build      # must pass before every release
+bun run lint
+bun run check:mdx  # every .mdx under content/; or: bun run check:mdx -- content/docs/basics/routing.mdx
 ```
 
 Repo tasks: `task site:dev`, `task site:build` (part of `task ci:full`).
