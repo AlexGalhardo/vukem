@@ -431,6 +431,25 @@ func openAPIDocument(app *App, prefix string) (*openapi.Document, error) {
 	return app.openAPI(prefix)
 }
 
+// effectiveOpenAPIPrefix returns the path prefix that openAPIDocument applies:
+// an explicit -prefix flag, else OPENAPI_PREFIX, else Info.PathPrefix from
+// WithOpenAPI (empty when none is set).
+func effectiveOpenAPIPrefix(app *App, prefix string) string {
+	if prefix != "" {
+		return prefix
+	}
+
+	if app.Config.OpenAPIPrefix != "" {
+		return app.Config.OpenAPIPrefix
+	}
+
+	if app.openAPIInfo != nil {
+		return app.openAPIInfo.PathPrefix
+	}
+
+	return ""
+}
+
 func codegenClientCommand() Command {
 	var (
 		prefix         string
@@ -473,6 +492,8 @@ func codegenClientCommand() Command {
 				return err
 			}
 
+			effPrefix := effectiveOpenAPIPrefix(app, prefix)
+
 			var (
 				src    []byte
 				target string
@@ -483,7 +504,7 @@ func codegenClientCommand() Command {
 				ts, err := openapi.TypeScriptClientWith(doc, openapi.ClientOptions{
 					Style:    openapi.ClientStyle(*style),
 					TanStack: *tanstack,
-					Args:     clientArgs(*style, *tanstack, prefix),
+					Args:     clientArgs(*style, *tanstack, effPrefix),
 				})
 				if err != nil {
 					return err
@@ -491,7 +512,8 @@ func codegenClientCommand() Command {
 
 				src, target = []byte(ts), defaultClientTS
 			case "go":
-				if src, err = openapi.GoClient(doc, *pkg); err != nil {
+				goArgs := clientArgs(string(openapi.StyleResult), false, effPrefix)
+				if src, err = openapi.GoClientWith(doc, *pkg, openapi.GoClientOptions{Args: goArgs}); err != nil {
 					return err
 				}
 
@@ -509,9 +531,75 @@ func codegenClientCommand() Command {
 				target = *out
 			}
 
-			return writeGenerated("codegen:client", target, src, *check)
+			return writeClientGenerated(target, src, effPrefix, *check)
 		},
 	}
+}
+
+// writeClientGenerated writes or checks a generated client file. When check
+// fails, the error names the effective OpenAPI prefix and, if the existing
+// file header recorded a different prefix, both prefixes.
+func writeClientGenerated(target string, src []byte, effectivePrefix string, check bool) error {
+	path := filepath.FromSlash(target)
+
+	cur, readErr := os.ReadFile(path)
+	if readErr == nil && bytes.Equal(cur, src) {
+		return nil
+	}
+
+	if check {
+		return staleClientError(target, effectivePrefix, cur, readErr == nil)
+	}
+
+	return writeGenerated("codegen:client", target, src, false)
+}
+
+func recordedClientPrefix(cur []byte) (string, bool) {
+	line, _, _ := strings.Cut(string(cur), "\n")
+
+	cmd, args, ok := generatedArgs(line)
+	if !ok || cmd != "codegen:client" {
+		return "", false
+	}
+
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "-prefix" {
+			return args[i+1], true
+		}
+	}
+
+	return "", true
+}
+
+func staleClientError(target, effectivePrefix string, cur []byte, haveFile bool) error {
+	filePrefix, hasHeader := "", false
+	if haveFile {
+		filePrefix, hasHeader = recordedClientPrefix(cur)
+	}
+
+	var detail string
+
+	switch {
+	case hasHeader && filePrefix != effectivePrefix && effectivePrefix == "":
+		detail = fmt.Sprintf(
+			"checked with no prefix; file header was generated with -prefix %s "+
+				"(pass -prefix %s or set OPENAPI_PREFIX=%s)",
+			filePrefix, filePrefix, filePrefix,
+		)
+	case hasHeader && filePrefix != effectivePrefix && filePrefix == "":
+		detail = fmt.Sprintf("checked with prefix %q; file header has no prefix", effectivePrefix)
+	case hasHeader && filePrefix != effectivePrefix:
+		detail = fmt.Sprintf(
+			"checked with prefix %q; file header was generated with -prefix %s",
+			effectivePrefix, filePrefix,
+		)
+	case effectivePrefix != "":
+		detail = fmt.Sprintf("prefix %q", effectivePrefix)
+	default:
+		detail = "prefix: none"
+	}
+
+	return fmt.Errorf("codegen:client: %s is stale: run \"vukem codegen:client\" (%s)", target, detail)
 }
 
 // clientArgs is the text of the flags that differ from the defaults, in a fixed

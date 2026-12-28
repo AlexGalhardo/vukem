@@ -415,7 +415,7 @@ func TestGeneratedClientIsCurrent(t *testing.T) {
 }
 ```
 
-For TypeScript, run `vukem codegen:client -check` (or `vukem codegen --check` for every generated file) in CI: it writes nothing and fails with `resources/js/api.ts is stale: run "vukem codegen:client"`. The header of each generated file records the flags it was made with, so `vukem codegen` regenerates it the same way, and `vukem serve` runs it after each build. Type-check the file with `tsc --strict` in CI. The framework's own CI keeps golden clients (`openapi/testdata/shop.client.ts` and `shop.client.go`), runs the generated Go client against a live app, and type-checks the TypeScript one with `tsc --strict`.
+For TypeScript and Go, run `vukem codegen:client -check` (or `vukem codegen --check` for every generated file) in CI: it writes nothing and fails when the file is out of date, naming the effective OpenAPI prefix (and any different `-prefix` recorded in the existing file's header). The header of each generated file records the flags and effective `-prefix` (whether passed via `-prefix`, `OPENAPI_PREFIX` or `WithOpenAPI`) it was made with, so `vukem codegen` regenerates it the same way even without `OPENAPI_PREFIX` in the environment, and `vukem serve` runs it after each build. Type-check the file with `tsc --strict` in CI. The framework's own CI keeps golden clients (`openapi/testdata/shop.client.ts` and `shop.client.go`), runs the generated Go client against a live app, and type-checks the TypeScript one with `tsc --strict`.
 
 ## Name collisions
 
