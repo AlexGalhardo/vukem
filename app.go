@@ -262,6 +262,7 @@ type App struct {
 	providers []Provider
 	runners   []namedRunner
 	hooks     []func(context.Context) error
+	drains    []func(context.Context) error
 	fuzzAuth  func(context.Context, *App) (FuzzAuth, error)
 	commands  map[string]Command
 	viewPages []view.Decl
@@ -1039,6 +1040,30 @@ func (a *App) OnShutdown(fn func(context.Context) error) {
 	defer a.mu.Unlock()
 
 	a.hooks = append(a.hooks, fn)
+}
+
+// addDrain registers work the app started in the background. Shutdown waits
+// for it before the hooks, so it never finds what it uses closed, whatever
+// the order in which the two were opened.
+func (a *App) addDrain(fn func(context.Context) error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	a.drains = append(a.drains, fn)
+}
+
+// drain waits for that work.
+func (a *App) drain(ctx context.Context) error {
+	a.mu.Lock()
+	drains := slices.Clone(a.drains)
+	a.mu.Unlock()
+
+	errs := make([]error, 0, len(drains))
+	for _, fn := range drains {
+		errs = append(errs, fn(ctx))
+	}
+
+	return errors.Join(errs...)
 }
 
 // withoutHotFile hides the Vite "hot" file from the vite package.

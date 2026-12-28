@@ -175,8 +175,9 @@ func waitTimeout(wg *sync.WaitGroup, d time.Duration) bool {
 	}
 }
 
-// Shutdown runs shutdown hooks and providers' Shutdown in reverse order.
-// It is idempotent.
+// Shutdown waits for the background work of the app (cache refreshes), then
+// runs shutdown hooks and providers' Shutdown in reverse order. It is
+// idempotent.
 func (a *App) Shutdown(ctx context.Context) error {
 	a.mu.Lock()
 	if a.shutdown {
@@ -188,7 +189,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	hooks := slices.Clone(a.hooks)
 	a.mu.Unlock()
 
-	var errs []error
+	errs := []error{a.drain(ctx)}
 
 	for _, fn := range slices.Backward(hooks) {
 		if err := fn(ctx); err != nil {

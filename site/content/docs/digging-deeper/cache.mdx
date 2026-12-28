@@ -10,6 +10,7 @@ You will learn:
 - what a key, a value and a TTL are, and how the cache stores them;
 - how to read and write typed values with `Get`, `Put` and `Remember`;
 - how `Remember` stops a "stampede" of identical queries;
+- how `Flexible` serves an old value while it computes the new one;
 - how to count things with `Increment` and protect work with a `Lock`;
 - how to pick a store (memory, database, Redis) and when it must be shared;
 - how to test code that uses the cache.
@@ -244,6 +245,53 @@ A few details:
 - If the leader's function panics, the panic continues in the leader and each waiter gets the error `cache: Remember callback panicked`.
 - Singleflight works inside one process. Two servers that miss at the same time each run the function once.
 - Waiters receive a value decoded from the same JSON that was stored, so they see exactly what later `Get` calls will see.
+
+## Flexible: serve the old value while computing the new one
+
+With `Remember`, one request waits for the whole computation each time the value expires. When the computation is slow and a slightly old value is fine, use `cache.Flexible`:
+
+```go title="app/posts/count.go"
+package posts
+
+import (
+	"context"
+	"time"
+
+	"github.com/AlexGalhardo/vukem/cache"
+)
+
+// Count is fresh for five minutes and may be served for ten.
+func Count(
+	ctx context.Context,
+	c *cache.Cache,
+	count func(context.Context) (int, error),
+) (int, error) {
+	return cache.Flexible(ctx, c, "posts:count",
+		5*time.Minute, 10*time.Minute, count)
+}
+```
+
+The two durations split the life of a value into three parts:
+
+| Age of the value | What the caller gets |
+| --- | --- |
+| below `fresh` | the cached value |
+| between `fresh` and `stale` | the cached value **at once**, and one caller's refresh runs in the background |
+| above `stale`, or no value | it computes the value and waits, as with `Remember` |
+
+`fresh` must not be greater than `stale`, and `stale` must be positive.
+
+The refresh runs after your response may be gone:
+
+- it keeps the values of `ctx` (request id, tenant) and drops its cancellation;
+- it has 30 seconds (`cache.DefaultRefreshTimeout`); `cache.RefreshTimeout(d)` as a last argument changes that;
+- a failure or a panic is logged, and the old value stays until `stale`;
+- one refresh runs per key: in each process, and across servers with a lock in the store;
+- at shutdown the app waits for it within `SHUTDOWN_TIMEOUT`.
+
+Your function must therefore not depend on the request: do not read the request body or write the response inside it.
+
+`Flexible` keeps its entries apart from the ones of `Put` and `Remember`, so `cache.Get` does not read them. `Forget` and `ForgetPrefix` delete both, and a refresh that started before a `Forget` does not bring the old value back.
 
 ## Counters
 
