@@ -1188,9 +1188,30 @@ func WithOpenAPI(info openapi.Info) Option {
 	return func(o *options) error { o.openAPI = &info; return nil }
 }
 
+// WithOpenAPIHook registers a post-processing hook run on every
+// [*openapi.Document] that App.OpenAPI builds — and therefore on /openapi.json
+// (ServeOpenAPI and ServeOpenAPIWith), openapi:export, openapi:serve,
+// codegen:types, codegen:client, api:fuzz and vukemtest.AssertMatchesOpenAPI.
+// Use it to attach document-level examples, alternative security schemes or
+// custom metadata in one place so the served, exported and generated views
+// never drift apart. Multiple hooks run in registration order; a nil fn is a
+// boot error.
+func WithOpenAPIHook(fn func(*openapi.Document)) Option {
+	return func(o *options) error {
+		if fn == nil {
+			return errors.New("vukem: WithOpenAPIHook needs a non-nil function")
+		}
+
+		o.openAPIHooks = append(o.openAPIHooks, fn)
+
+		return nil
+	}
+}
+
 // OpenAPI returns the OpenAPI 3.1 document of the app's routes (title
 // APP_NAME, version API_VERSION, filtered by OPENAPI_PREFIX, with the
-// description and security schemes of WithOpenAPI).
+// description and security schemes of WithOpenAPI and any WithOpenAPIHook
+// adjustments applied).
 func (a *App) OpenAPI() (*openapi.Document, error) {
 	return a.openAPI(a.Config.OpenAPIPrefix)
 }
@@ -1238,7 +1259,16 @@ func (a *App) openAPI(prefix string) (*openapi.Document, error) {
 	info.RequiredOutputs = info.RequiredOutputs || a.Config.OpenAPIRequiredOutputs
 	info.TypedOnly = info.TypedOnly || a.Config.OpenAPITypedOnly
 
-	return openapi.Build(a.Router.Routes(), info)
+	built, err := openapi.Build(a.Router.Routes(), info)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, fn := range a.openAPIHooks {
+		fn(built)
+	}
+
+	return built, nil
 }
 
 // OpenAPIOptions tunes [ServeOpenAPIWith].

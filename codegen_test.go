@@ -3,18 +3,23 @@ package vukem
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/AlexGalhardo/vukem/config"
+	"github.com/AlexGalhardo/vukem/openapi"
 	"github.com/AlexGalhardo/vukem/orm"
 	"github.com/AlexGalhardo/vukem/router"
 	codegenmodels "github.com/AlexGalhardo/vukem/testdata/codegen/models"
@@ -521,6 +526,160 @@ func TestOpenAPIExport_RunWithoutFlags(t *testing.T) {
 
 	if got := out.String(); !strings.Contains(got, `"/api/ping"`) || strings.Contains(got, `"/dashboard"`) {
 		t.Errorf("openapi:export without flags = %s", got)
+	}
+}
+
+func TestWithOpenAPIHook_SharedAcrossServeExportAndCodegen(t *testing.T) {
+	t.Parallel()
+
+	// Nil hook is a boot error.
+	if _, err := New(WithSource(testSource(nil)), WithLogger(discardLogger()), WithOpenAPIHook(nil)); err == nil {
+		t.Fatal("New(WithOpenAPIHook(nil)) = nil error, want boot error")
+	}
+
+	var hookOrder []string
+
+	hook1 := func(doc *openapi.Document) {
+		hookOrder = append(hookOrder, "first")
+
+		if doc.Components.SecuritySchemes == nil {
+			doc.Components.SecuritySchemes = map[string]openapi.Schema{}
+		}
+
+		doc.Components.SecuritySchemes["apiKey"] = openapi.Schema{
+			"type": "apiKey", "in": "header", "name": "X-API-Key",
+		}
+
+		if op := doc.Paths["/api/ping"]["get"]; op != nil {
+			op.Summary = "Hooked ping summary"
+			op.Deprecated = true
+		}
+	}
+
+	hook2 := func(doc *openapi.Document) {
+		hookOrder = append(hookOrder, "second")
+
+		if sc, ok := doc.Components.Schemas["PingOut"]; ok {
+			sc["examples"] = []any{map[string]any{"pong": true}}
+		}
+	}
+
+	env := map[string]string{"APP_NAME": "HookApp", "OPENAPI_PREFIX": "/api"}
+
+	// 1. Served /openapi.json.
+	servedApp := newTestApp(t,
+		WithSource(testSource(env)),
+		WithRoutes(openAPIMixedRoutes),
+		WithOpenAPIHook(hook1),
+		WithOpenAPIHook(hook2),
+	)
+
+	h, err := servedApp.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/openapi.json", http.NoBody))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /openapi.json = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	if !slices.Equal(hookOrder, []string{"first", "second"}) {
+		t.Errorf("hook order = %v, want [first second]", hookOrder)
+	}
+
+	var servedDoc map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &servedDoc); err != nil {
+		t.Fatalf("decode served /openapi.json: %v", err)
+	}
+
+	runHooked := func(args ...string) (string, error) {
+		var out bytes.Buffer
+
+		build := func(opts ...Option) (*App, error) {
+			return New(append(opts,
+				WithLogger(discardLogger()),
+				WithStdout(&out),
+				WithRoutes(openAPIMixedRoutes),
+				WithOpenAPIHook(hook1),
+				WithOpenAPIHook(hook2),
+			)...)
+		}
+
+		err := RunMain(t.Context(), append([]string{"app"}, args...), testSource(env).Lookup, build)
+
+		return out.String(), err
+	}
+
+	// 2. openapi:export to stdout matches served /openapi.json identically.
+	exportedStdout, err := runHooked("openapi:export")
+	if err != nil {
+		t.Fatalf("openapi:export stdout = %v", err)
+	}
+
+	var stdoutDoc map[string]any
+	if err := json.Unmarshal([]byte(exportedStdout), &stdoutDoc); err != nil {
+		t.Fatalf("decode openapi:export stdout: %v", err)
+	}
+
+	if diff := cmp.Diff(servedDoc, stdoutDoc); diff != "" {
+		t.Errorf("openapi:export stdout differs from /openapi.json (-served +export):\n%s", diff)
+	}
+
+	// 3. openapi:export -o <file> writes the exact same document and prints nothing.
+	outFile := filepath.Join(t.TempDir(), "nested", "openapi.json")
+
+	stdout, err := runHooked("openapi:export", "-o", outFile)
+	if err != nil {
+		t.Fatalf("openapi:export -o = %v", err)
+	}
+
+	if stdout != "" {
+		t.Errorf("openapi:export -o stdout = %q, want empty", stdout)
+	}
+
+	fileBytes, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if diff := cmp.Diff(exportedStdout, string(fileBytes)); diff != "" {
+		t.Errorf("openapi:export -o file differs from stdout (-stdout +file):\n%s", diff)
+	}
+
+	// 4. openapi:export -o - writes to stdout.
+	dashStdout, err := runHooked("openapi:export", "-o", "-")
+	if err != nil {
+		t.Fatalf("openapi:export -o - = %v", err)
+	}
+
+	if diff := cmp.Diff(exportedStdout, dashStdout); diff != "" {
+		t.Errorf("openapi:export -o - differs from stdout (-want +got):\n%s", diff)
+	}
+
+	// 5. codegen:client (TS and Go) observes the hook's modifications.
+	tsOut, err := runHooked("codegen:client", "-o", "-")
+	if err != nil {
+		t.Fatalf("codegen:client ts = %v", err)
+	}
+
+	for _, want := range []string{"Hooked ping summary", "@deprecated"} {
+		if !strings.Contains(tsOut, want) {
+			t.Errorf("codegen:client ts lacks %q:\n%s", want, tsOut)
+		}
+	}
+
+	goOut, err := runHooked("codegen:client", "-lang", "go", "-o", "-")
+	if err != nil {
+		t.Fatalf("codegen:client go = %v", err)
+	}
+
+	for _, want := range []string{"Hooked ping summary", "Deprecated: the operation is deprecated."} {
+		if !strings.Contains(goOut, want) {
+			t.Errorf("codegen:client go lacks %q:\n%s", want, goOut)
+		}
 	}
 }
 

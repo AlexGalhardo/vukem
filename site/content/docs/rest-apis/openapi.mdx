@@ -231,7 +231,7 @@ Paths are converted from `ServeMux` syntax: `{$}` is dropped, and a multi-segmen
 | `vukem.ServeOpenAPI(app, r, "/openapi.json")` | `GET`, named `openapi` | only with `OPENAPI_IN_PRODUCTION=true` |
 | `vukem.ServeOpenAPIWith(app, r, path, opts)` | `GET`, unnamed | with `OPENAPI_IN_PRODUCTION=true` or `opts.InProduction` |
 | `app.OpenAPI()` | — | returns the `*openapi.Document` |
-| `vukem openapi:export` | — | prints the document as indented JSON; `-prefix /api/v1` keeps only that version (default `OPENAPI_PREFIX`) |
+| `vukem openapi:export` | — | prints the document as indented JSON (or writes it to a file with `-o openapi.json`); `-prefix /api/v1` keeps only that version (default `OPENAPI_PREFIX`) |
 
 In production the serve functions register nothing and return `nil`: the document maps your whole API surface, so publishing it is a decision you make explicitly. The document is built once, on the first request (the routes are frozen by then), and every later request gets the same document, or the same error; both routes skip themselves with `openapi.Skip`.
 
@@ -280,9 +280,23 @@ vukem.WithOpenAPI(openapi.Info{
 })
 ```
 
+### Post-processing the document in one place
+
+When an app attaches examples, alternative security schemes or custom metadata beyond what `openapi.Info` covers, register a hook with `vukem.WithOpenAPIHook` instead of wrapping the `/openapi.json` route by hand:
+
+```go title="bootstrap/app.go"
+vukem.WithOpenAPIHook(func(doc *openapi.Document) {
+	if sc, ok := doc.Components.Schemas["TaskJSON"]; ok {
+		sc["examples"] = []any{map[string]any{"id": 1, "title": "Buy milk", "status": "todo"}}
+	}
+})
+```
+
+Hooks run in registration order on every document built by `app.OpenAPI()`, so `/openapi.json` (`ServeOpenAPI` / `ServeOpenAPIWith`), `vukem openapi:export` (stdout or `-o`), `vukem openapi:serve`, `codegen:types`, `codegen:client`, `api:fuzz` and `AssertMatchesOpenAPI` all see the exact same document. Passing a `nil` hook fails at boot.
+
 ### Exporting without secrets
 
-`vukem openapi:export > openapi.json` builds the app in **warmup** mode, like `codegen:types` and `codegen:client`: providers do not `Boot`, so no database or other connection is opened, and `APP_KEY` may be unset. CI can run it without secrets. Two consequences:
+`vukem openapi:export -o openapi.json` (or `vukem openapi:export > openapi.json` for stdout) builds the app in **warmup** mode, like `codegen:types` and `codegen:client`: providers do not `Boot`, so no database or other connection is opened, and `APP_KEY` may be unset. CI can run it without secrets. Two consequences:
 
 - Route registration must not use services that only `Boot` sets. If a route function registered with `WithRoutesAfterBoot` panics in warmup, the command fails with `vukem: routes after boot panicked: … (route registration must not use booted services during warmup; check app.Kind == vukem.KindWarmup)`.
 - A warmup app never boots or serves: `Boot` and `Run` return `vukem.ErrWarmupRun`. Never expose its router from a custom `main`.

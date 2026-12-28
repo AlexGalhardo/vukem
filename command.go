@@ -715,22 +715,39 @@ func filterRoutes(routes []router.RouteInfo, method, path, name string) []router
 }
 
 func openAPIExportCommand() Command {
-	var prefix string
+	var (
+		prefix string
+		out    string
+	)
 
 	return CommandFunc{
 		CommandName: "openapi:export",
-		Desc:        "Print the OpenAPI 3.1 document (vukem openapi:export > openapi.json)",
-		DefineFlags: func(fs *flag.FlagSet) { openAPIPrefixFlag(fs, &prefix) },
+		Desc:        "Print or write the OpenAPI 3.1 document (-o file writes to a file; stdout by default)",
+		DefineFlags: func(fs *flag.FlagSet) {
+			fs.StringVar(&out, "o", "", `write to this file ("-" or empty for stdout)`)
+			openAPIPrefixFlag(fs, &prefix)
+		},
 		Fn: func(_ context.Context, app *App, _ []string) error {
 			doc, err := openAPIDocument(app, prefix)
 			if err != nil {
 				return err
 			}
 
-			enc := json.NewEncoder(app.stdout)
+			var buf bytes.Buffer
+
+			enc := json.NewEncoder(&buf)
 			enc.SetIndent("", "  ")
 
-			return enc.Encode(doc)
+			if err := enc.Encode(doc); err != nil {
+				return err
+			}
+
+			if out == "" || out == "-" {
+				_, err := app.stdout.Write(buf.Bytes())
+				return err
+			}
+
+			return writeGenerated("openapi:export", out, buf.Bytes(), false)
 		},
 	}
 }
