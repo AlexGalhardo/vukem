@@ -124,8 +124,12 @@ func Sync[T any](ctx context.Context, ex database.Executor, model *T, relation s
 func pivotIDs(ctx context.Context, ex database.Executor, rel relation, key any) ([]any, error) {
 	d := ex.Dialect()
 
-	rows, err := ex.QueryContext(database.WithPrimary(ctx), rebind("SELECT "+d.Quote(rel.rk)+" FROM "+d.Quote(rel.pivot)+
-		" WHERE "+d.Quote(rel.fk)+" = ?", d), key)
+	rows, err := ex.QueryContext(
+		database.WithPrimary(ctx),
+		rebind("SELECT "+d.Quote(rel.rk)+" FROM "+d.Quote(rel.pivot)+
+			" WHERE "+d.Quote(rel.fk)+" = ?", d),
+		key,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("orm: read %s: %w", rel.pivot, err)
 	}

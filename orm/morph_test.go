@@ -16,8 +16,8 @@ import (
 )
 
 type morphAuthor struct {
-	ID   int64  `db:"id"`
-	Name string `db:"name"`
+	ID   int64  `db:"id"   json:"id"`
+	Name string `db:"name" json:"name"`
 }
 
 func (morphAuthor) Table() string { return "m_authors" }
@@ -25,32 +25,32 @@ func (morphAuthor) Table() string { return "m_authors" }
 type morphComment struct {
 	orm.SoftDeletes
 
-	ID              int64                      `db:"id"`
-	CommentableType string                     `db:"commentable_type"`
-	CommentableID   int64                      `db:"commentable_id"`
-	AuthorID        int64                      `db:"author_id"`
-	Body            string                     `db:"body"`
-	Score           int                        `db:"score"`
-	Author          orm.BelongsTo[morphAuthor] `json:"author,omitzero" orm:"fk:author_id"`
+	ID              int64                      `db:"id"               json:"id"`
+	CommentableType string                     `db:"commentable_type" json:"commentable_type"`
+	CommentableID   int64                      `db:"commentable_id"   json:"commentable_id"`
+	AuthorID        int64                      `db:"author_id"        json:"author_id"`
+	Body            string                     `db:"body"             json:"body"`
+	Score           int                        `db:"score"            json:"score"`
+	Author          orm.BelongsTo[morphAuthor] `                      json:"author,omitzero"  orm:"fk:author_id"`
 }
 
 func (morphComment) Table() string { return "m_comments" }
 
 type morphImage struct {
-	ID        int64  `db:"id"`
-	OwnerType string `db:"owner_type"`
-	OwnerID   int64  `db:"owner_id"`
-	URL       string `db:"url"`
+	ID        int64  `db:"id"         json:"id"`
+	OwnerType string `db:"owner_type" json:"owner_type"`
+	OwnerID   int64  `db:"owner_id"   json:"owner_id"`
+	URL       string `db:"url"        json:"url"`
 }
 
 func (morphImage) Table() string { return "m_images" }
 
 type morphArticle struct {
-	ID           int64                       `db:"id"`
-	Title        string                      `db:"title"`
-	Comments     orm.MorphMany[morphComment] `json:"comments,omitzero" orm:"type:commentable_type,fk:commentable_id"`
-	Cover        orm.MorphOne[morphImage]    `json:"cover,omitzero"    orm:"type:owner_type,fk:owner_id"`
-	CommentCount int64                       `json:"comment_count"     orm:"count:Comments"`
+	ID           int64                       `db:"id"    json:"id"`
+	Title        string                      `db:"title" json:"title"`
+	Comments     orm.MorphMany[morphComment] `           json:"comments,omitzero" orm:"type:commentable_type,fk:commentable_id"`
+	Cover        orm.MorphOne[morphImage]    `           json:"cover,omitzero"    orm:"type:owner_type,fk:owner_id"`
+	CommentCount int64                       `           json:"comment_count"     orm:"count:Comments"`
 }
 
 func (morphArticle) Table() string     { return "m_articles" }
@@ -59,9 +59,9 @@ func (morphArticle) MorphName() string { return "article" }
 type morphVideo struct {
 	ID           int64                       `db:"id"`
 	Title        string                      `db:"title"`
-	Comments     orm.MorphMany[morphComment] `json:"comments,omitzero" orm:"type:commentable_type,fk:commentable_id"`
-	Cover        orm.MorphOne[morphImage]    `json:"cover,omitzero"    orm:"type:owner_type,fk:owner_id"`
-	CommentCount int64                       `json:"comment_count"     orm:"count:Comments"`
+	Comments     orm.MorphMany[morphComment] `           json:"comments,omitzero" orm:"type:commentable_type,fk:commentable_id"`
+	Cover        orm.MorphOne[morphImage]    `           json:"cover,omitzero"    orm:"type:owner_type,fk:owner_id"`
+	CommentCount int64                       `           json:"comment_count"     orm:"count:Comments"`
 }
 
 func (morphVideo) Table() string     { return "m_videos" }
@@ -70,8 +70,8 @@ func (morphVideo) MorphName() string { return "video" }
 type morphMultiOwner struct {
 	ID      int64                     `db:"id"`
 	Title   string                    `db:"title"`
-	Cover   orm.MorphOne[morphImage]  `orm:"type:owner_type,fk:owner_id"`
-	Gallery orm.MorphMany[morphImage] `orm:"type:owner_type,fk:owner_id"`
+	Cover   orm.MorphOne[morphImage]  `           orm:"type:owner_type,fk:owner_id"`
+	Gallery orm.MorphMany[morphImage] `           orm:"type:owner_type,fk:owner_id"`
 }
 
 func (morphMultiOwner) Table() string     { return "m_articles" }
@@ -468,34 +468,34 @@ func TestMorphRefusesJoinRelation(t *testing.T) {
 
 type badMorphNoMorpher struct {
 	ID       int64                       `db:"id"`
-	Comments orm.MorphMany[morphComment] `orm:"type:commentable_type,fk:commentable_id"`
+	Comments orm.MorphMany[morphComment] `        orm:"type:commentable_type,fk:commentable_id"`
 }
 
 type badMorphEmptyName struct {
 	ID       int64                       `db:"id"`
-	Comments orm.MorphMany[morphComment] `orm:"type:commentable_type,fk:commentable_id"`
+	Comments orm.MorphMany[morphComment] `        orm:"type:commentable_type,fk:commentable_id"`
 }
 
 func (badMorphEmptyName) MorphName() string { return "   " }
 
 type badMorphMissingTag struct {
 	ID       int64                       `db:"id"`
-	Comments orm.MorphMany[morphComment] `orm:"fk:commentable_id"`
+	Comments orm.MorphMany[morphComment] `        orm:"fk:commentable_id"`
 }
 
 func (badMorphMissingTag) MorphName() string { return "bad" }
 
 type badMorphMissingCol struct {
 	ID       int64                       `db:"id"`
-	Comments orm.MorphMany[morphComment] `orm:"type:no_such_col,fk:commentable_id"`
+	Comments orm.MorphMany[morphComment] `        orm:"type:no_such_col,fk:commentable_id"`
 }
 
 func (badMorphMissingCol) MorphName() string { return "bad" }
 
 type badMorphCountOne struct {
 	ID         int64                    `db:"id"`
-	Cover      orm.MorphOne[morphImage] `orm:"type:owner_type,fk:owner_id"`
-	CoverCount int64                    `orm:"count:Cover"`
+	Cover      orm.MorphOne[morphImage] `        orm:"type:owner_type,fk:owner_id"`
+	CoverCount int64                    `        orm:"count:Cover"`
 }
 
 func (badMorphCountOne) MorphName() string { return "bad" }

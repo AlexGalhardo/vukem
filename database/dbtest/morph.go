@@ -14,7 +14,7 @@ import (
 type morphPost struct {
 	ID        int64                    `db:"id"`
 	Title     string                   `db:"title"`
-	Notes     orm.MorphMany[morphNote] `orm:"type:noteable_type,fk:noteable_id"`
+	Notes     orm.MorphMany[morphNote] `orm:"type:subject_type,fk:subject_id"`
 	Cover     orm.MorphOne[morphCover] `orm:"type:owner_type,fk:owner_id"`
 	NoteCount int64                    `orm:"count:Notes"`
 }
@@ -28,7 +28,7 @@ func (morphPost) MorphName() string { return "post" }
 type morphClip struct {
 	ID        int64                    `db:"id"`
 	Title     string                   `db:"title"`
-	Notes     orm.MorphMany[morphNote] `orm:"type:noteable_type,fk:noteable_id"`
+	Notes     orm.MorphMany[morphNote] `orm:"type:subject_type,fk:subject_id"`
 	Cover     orm.MorphOne[morphCover] `orm:"type:owner_type,fk:owner_id"`
 	NoteCount int64                    `orm:"count:Notes"`
 }
@@ -42,11 +42,11 @@ func (morphClip) MorphName() string { return "clip" }
 type morphNote struct {
 	orm.SoftDeletes
 
-	ID           int64  `db:"id"`
-	NoteableType string `db:"noteable_type"`
-	NoteableID   int64  `db:"noteable_id"`
-	Body         string `db:"body"`
-	Priority     int    `db:"priority"`
+	ID          int64  `db:"id"`
+	SubjectType string `db:"subject_type"`
+	SubjectID   int64  `db:"subject_id"`
+	Body        string `db:"body"`
+	Priority    int    `db:"priority"`
 }
 
 // Table implements orm.Tabler.
@@ -76,12 +76,12 @@ func createMorphTables(ctx context.Context, t *testing.T, db *database.DB) {
 	}))
 	mustOK(t, "create morph notes", s.Create("dbt_morph_notes", func(t *schema.Table) {
 		t.ID()
-		t.String("noteable_type")
-		t.BigInteger("noteable_id")
+		t.String("subject_type")
+		t.BigInteger("subject_id")
 		t.String("body")
 		t.Integer("priority")
 		t.SoftDeletes()
-		t.Index("noteable_type", "noteable_id")
+		t.Index("subject_type", "subject_id")
 	}))
 	mustOK(t, "create morph covers", s.Create("dbt_morph_covers", func(t *schema.Table) {
 		t.ID()
@@ -104,11 +104,11 @@ func testMorph(ctx context.Context, t *testing.T, db *database.DB) {
 	create(ctx, t, db, clips)
 
 	notes := []morphNote{
-		{NoteableType: "post", NoteableID: posts[0].ID, Body: "p1", Priority: 10},
-		{NoteableType: "post", NoteableID: posts[0].ID, Body: "p2", Priority: 30},
-		{NoteableType: "post", NoteableID: posts[0].ID, Body: "p3", Priority: 20},
-		{NoteableType: "post", NoteableID: posts[0].ID, Body: "trashed", Priority: 99},
-		{NoteableType: "clip", NoteableID: clips[0].ID, Body: "c1", Priority: 50},
+		{SubjectType: "post", SubjectID: posts[0].ID, Body: "p1", Priority: 10},
+		{SubjectType: "post", SubjectID: posts[0].ID, Body: "p2", Priority: 30},
+		{SubjectType: "post", SubjectID: posts[0].ID, Body: "p3", Priority: 20},
+		{SubjectType: "post", SubjectID: posts[0].ID, Body: "trashed", Priority: 99},
+		{SubjectType: "clip", SubjectID: clips[0].ID, Body: "c1", Priority: 50},
 	}
 	create(ctx, t, db, notes)
 	mustOK(t, "delete note", orm.Delete(ctx, db, &notes[3]))

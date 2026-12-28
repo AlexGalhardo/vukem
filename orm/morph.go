@@ -315,8 +315,8 @@ func resolveMorphColumns(pm, cm *meta, cfg morphConfig) (typeCol, fkCol string, 
 	}
 
 	var matches []relation
-	for _, rel := range pm.relations {
-		if rel.isMorph() && rel.related == cm.typ {
+	for name := range pm.relations {
+		if rel := pm.relations[name]; rel.isMorph() && rel.related == cm.typ {
 			matches = append(matches, rel)
 		}
 	}
@@ -331,8 +331,8 @@ func resolveMorphColumns(pm, cm *meta, cfg morphConfig) (typeCol, fkCol string, 
 		return matches[0].morphType, matches[0].fk, nil
 	default:
 		names := make([]string, len(matches))
-		for i, r := range matches {
-			names[i] = r.name
+		for i := range matches {
+			names[i] = matches[i].name
 		}
 
 		slices.Sort(names)

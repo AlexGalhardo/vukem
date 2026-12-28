@@ -135,110 +135,114 @@ func openSQLiteReplicas(ctx context.Context, urls []string, cfg Config) ([]*repl
 		return nil, errors.New("database: SQLite is not linked into this binary (built with -tags vukem_nosqlite)")
 	}
 
+	return openEachReplica(urls, func(i int, raw string) (*replica, error) {
+		return openSQLiteReplica(ctx, i, raw, cfg)
+	})
+}
+
+// openEachReplica opens every URL in order. When one fails, the pools already
+// open are closed.
+func openEachReplica(urls []string, open func(i int, raw string) (*replica, error)) ([]*replica, error) {
 	replicas := make([]*replica, 0, len(urls))
 
 	for i, raw := range urls {
 		raw = strings.TrimSpace(raw)
 		if raw == "" {
-			closeReplicas(replicas)
-			return nil, fmt.Errorf("database: read replica %d url must not be empty", i+1)
+			return nil, errors.Join(
+				fmt.Errorf("database: read replica %d url must not be empty", i+1),
+				closeReplicas(replicas),
+			)
 		}
 
-		if !isSQLite(raw) {
-			closeReplicas(replicas)
-			return nil, fmt.Errorf("database: read replica %d must use the sqlite dialect like the primary", i+1)
-		}
-
-		rdsn, _ := sqliteDSN(raw, false)
-
-		pool, err := sql.Open("sqlite", rdsn)
+		r, err := open(i, raw)
 		if err != nil {
-			closeReplicas(replicas)
-			return nil, fmt.Errorf("database: open sqlite read replica %d: %w", i+1, err)
+			return nil, errors.Join(err, closeReplicas(replicas))
 		}
 
-		pool.SetMaxOpenConns(max(cfg.MaxOpen, 1))
-		pool.SetMaxIdleConns(max(cfg.MaxIdle, 1))
-		pool.SetConnMaxLifetime(cfg.MaxLifetime)
-		pool.SetConnMaxIdleTime(cfg.MaxIdleTime)
-
-		if err := pool.PingContext(ctx); err != nil {
-			_ = pool.Close()
-
-			closeReplicas(replicas)
-
-			if dir, missing := sqliteMissingDir(raw); missing {
-				return nil, fmt.Errorf(
-					"database: connect sqlite read replica %d: directory %s does not exist (create it first): %w",
-					i+1,
-					dir,
-					err,
-				)
-			}
-
-			return nil, fmt.Errorf("database: connect sqlite read replica %d: %w", i+1, err)
-		}
-
-		replicas = append(replicas, &replica{pool: pool})
+		replicas = append(replicas, r)
 	}
 
 	return replicas, nil
 }
 
-func openGenericReplicas(ctx context.Context, d Driver, urls []string, cfg Config) ([]*replica, error) {
-	replicas := make([]*replica, 0, len(urls))
+func openSQLiteReplica(ctx context.Context, i int, raw string, cfg Config) (*replica, error) {
+	if !isSQLite(raw) {
+		return nil, fmt.Errorf("database: read replica %d must use the sqlite dialect like the primary", i+1)
+	}
 
-	for i, raw := range urls {
-		raw = strings.TrimSpace(raw)
-		if raw == "" {
-			closeReplicas(replicas)
-			return nil, fmt.Errorf("database: read replica %d url must not be empty", i+1)
-		}
+	rdsn, _ := sqliteDSN(raw, false)
 
-		scheme, _, _ := strings.Cut(raw, "://")
-		if !slices.Contains(d.Schemes, scheme) {
-			closeReplicas(replicas)
+	pool, err := sql.Open("sqlite", rdsn)
+	if err != nil {
+		return nil, fmt.Errorf("database: open sqlite read replica %d: %w", i+1, err)
+	}
+
+	pool.SetMaxOpenConns(max(cfg.MaxOpen, 1))
+	pool.SetMaxIdleConns(max(cfg.MaxIdle, 1))
+	pool.SetConnMaxLifetime(cfg.MaxLifetime)
+	pool.SetConnMaxIdleTime(cfg.MaxIdleTime)
+
+	if err := pool.PingContext(ctx); err != nil {
+		_ = pool.Close()
+
+		if dir, missing := sqliteMissingDir(raw); missing {
 			return nil, fmt.Errorf(
-				"database: read replica %d scheme %q does not match primary dialect %q",
+				"database: connect sqlite read replica %d: directory %s does not exist (create it first): %w",
 				i+1,
-				scheme,
-				d.Dialect.Name(),
+				dir,
+				err,
 			)
 		}
 
-		dsn := raw
-
-		if d.DSN != nil {
-			var err error
-			if dsn, err = d.DSN(raw); err != nil {
-				closeReplicas(replicas)
-				return nil, fmt.Errorf("database: %s read replica %d url: %w", d.Dialect.Name(), i+1, err)
-			}
-		}
-
-		pool, err := sql.Open(d.SQLName, dsn)
-		if err != nil {
-			closeReplicas(replicas)
-			return nil, fmt.Errorf("database: open %s read replica %d: %w", d.Dialect.Name(), i+1, err)
-		}
-
-		pool.SetMaxOpenConns(cfg.MaxOpen)
-		pool.SetMaxIdleConns(cfg.MaxIdle)
-		pool.SetConnMaxLifetime(cfg.MaxLifetime)
-		pool.SetConnMaxIdleTime(cfg.MaxIdleTime)
-
-		if err := pool.PingContext(ctx); err != nil {
-			_ = pool.Close()
-
-			closeReplicas(replicas)
-
-			return nil, fmt.Errorf("database: connect %s read replica %d: %w", d.Dialect.Name(), i+1, err)
-		}
-
-		replicas = append(replicas, &replica{pool: pool})
+		return nil, fmt.Errorf("database: connect sqlite read replica %d: %w", i+1, err)
 	}
 
-	return replicas, nil
+	return &replica{pool: pool}, nil
+}
+
+func openGenericReplicas(ctx context.Context, d Driver, urls []string, cfg Config) ([]*replica, error) {
+	return openEachReplica(urls, func(i int, raw string) (*replica, error) {
+		return openGenericReplica(ctx, d, i, raw, cfg)
+	})
+}
+
+func openGenericReplica(ctx context.Context, d Driver, i int, raw string, cfg Config) (*replica, error) {
+	scheme, _, _ := strings.Cut(raw, "://")
+	if !slices.Contains(d.Schemes, scheme) {
+		return nil, fmt.Errorf(
+			"database: read replica %d scheme %q does not match primary dialect %q",
+			i+1,
+			scheme,
+			d.Dialect.Name(),
+		)
+	}
+
+	dsn := raw
+
+	if d.DSN != nil {
+		var err error
+		if dsn, err = d.DSN(raw); err != nil {
+			return nil, fmt.Errorf("database: %s read replica %d url: %w", d.Dialect.Name(), i+1, err)
+		}
+	}
+
+	pool, err := sql.Open(d.SQLName, dsn)
+	if err != nil {
+		return nil, fmt.Errorf("database: open %s read replica %d: %w", d.Dialect.Name(), i+1, err)
+	}
+
+	pool.SetMaxOpenConns(cfg.MaxOpen)
+	pool.SetMaxIdleConns(cfg.MaxIdle)
+	pool.SetConnMaxLifetime(cfg.MaxLifetime)
+	pool.SetConnMaxIdleTime(cfg.MaxIdleTime)
+
+	if err := pool.PingContext(ctx); err != nil {
+		_ = pool.Close()
+
+		return nil, fmt.Errorf("database: connect %s read replica %d: %w", d.Dialect.Name(), i+1, err)
+	}
+
+	return &replica{pool: pool}, nil
 }
 
 func closeReplicas(replicas []*replica) error {
@@ -439,61 +443,69 @@ func lexReplicaSQL(
 			continue
 		}
 
-		c := text[i]
-
-		switch {
+		switch c := text[i]; {
 		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
 			i++
+			continue
 		case c == ';':
 			ended = true
 			i++
+
+			continue
 		case ended:
 			return false
-		case c == '\'' || c == '"' || c == '`':
-			j := sqlClosingQuote(text, i, backslash)
-			if j < 0 {
-				return false
-			}
-
-			if c == '\'' {
-				if !fn("", false, false, true) {
-					return true
-				}
-			} else {
-				if !fn(strings.ToLower(text[i+1:j]), sqlCallFollows(text, j+1), true, false) {
-					return true
-				}
-			}
-
-			i = j + 1
-		case c == '$':
-			j := sqlDollarEnd(text, i)
-			if j == sqlRefuse {
-				return false
-			}
-
-			if !fn("", false, false, true) {
-				return true
-			}
-
-			i = max(j, i+1)
-		case isSQLWordStart(c):
-			j := sqlWordEnd(text, i)
-			if !fn(strings.ToLower(text[i:j]), sqlCallFollows(text, j), false, false) {
-				return true
-			}
-
-			i = j
-		default:
-			if !fn("", false, false, true) {
-				return true
-			}
-
-			i++
 		}
+
+		tok, next := readSQLToken(text, i, backslash)
+		if next == sqlRefuse {
+			return false
+		}
+
+		if !fn(tok.word, tok.call, tok.quoted, tok.punct) {
+			return true
+		}
+
+		i = next
 	}
 
 	return true
+}
+
+// sqlToken is a word, a quoted identifier or, with punct set, anything else
+// (a string literal, a number, an operator).
+type sqlToken struct {
+	word                string
+	call, quoted, punct bool
+}
+
+// readSQLToken reads the token at i and returns the index after it, or
+// sqlRefuse when the token has no end.
+func readSQLToken(text string, i int, backslash bool) (tok sqlToken, next int) {
+	switch c := text[i]; {
+	case c == '\'' || c == '"' || c == '`':
+		j := sqlClosingQuote(text, i, backslash)
+		if j < 0 {
+			return sqlToken{}, sqlRefuse
+		}
+
+		if c == '\'' {
+			return sqlToken{punct: true}, j + 1
+		}
+
+		return sqlToken{word: strings.ToLower(text[i+1 : j]), call: sqlCallFollows(text, j+1), quoted: true}, j + 1
+	case c == '$':
+		j := sqlDollarEnd(text, i)
+		if j == sqlRefuse {
+			return sqlToken{}, sqlRefuse
+		}
+
+		return sqlToken{punct: true}, max(j, i+1)
+	case isSQLWordStart(c):
+		j := sqlWordEnd(text, i)
+		return sqlToken{word: strings.ToLower(text[i:j]), call: sqlCallFollows(text, j)}, j
+	default:
+		return sqlToken{punct: true}, i + 1
+	}
 }
 
 func sqlCommentEnd(text string, i int, backslash bool) int {
