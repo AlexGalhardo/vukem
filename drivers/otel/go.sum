@@ -1,5 +1,5 @@
-github.com/AlexGalhardo/vukem v0.48.0 h1:cvZjZ+sRlGiSTGNTc5seksZhnIuCB9fckSUlJCshpVU=
-github.com/AlexGalhardo/vukem v0.48.0/go.mod h1:l6kl1qNA/ROwsDymXx9NQfjs37bfBXnj4EZmScRW/sQ=
+github.com/AlexGalhardo/vukem v0.49.1-0.20261228193756-004aafa544ca h1:gk1NeQQlT6Yz1jup4OKox+/tRg+PZ3VpFa6dOkMzkT0=
+github.com/AlexGalhardo/vukem v0.49.1-0.20261228193756-004aafa544ca/go.mod h1:uMQ9ApRTPMzIutNTnvdW2mR5rHFtA3PJxFZV/IpAmw0=
 github.com/cenkalti/backoff/v5 v5.0.3 h1:ZN+IMa753KfX5hd8vVaMixjnqRZ3y8CuJKRKj1xcsSM=
 github.com/cenkalti/backoff/v5 v5.0.3/go.mod h1:rkhZdG3JZukswDf7f0cwqPNk4K0sa+F97BxZthm/crw=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=

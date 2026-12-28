@@ -3,7 +3,7 @@ module github.com/AlexGalhardo/vukem/drivers/otel
 go 1.27.5
 
 require (
-	github.com/AlexGalhardo/vukem v0.48.0
+	github.com/AlexGalhardo/vukem v0.49.1-0.20261228193756-004aafa544ca
 	github.com/google/go-cmp v0.7.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp v1.47.0
