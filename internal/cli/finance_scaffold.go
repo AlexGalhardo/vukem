@@ -17,7 +17,8 @@ import (
 
 // financeScaffoldTag is the release of github.com/AlexGalhardo/vukem-finances
 // whose exported tree is embedded. Only scripts/update-finance-scaffold.sh
-// changes it, together with the archive and the manifest.
+// changes it, together with the archive and the manifest (current local patch:
+// docs/maintenance.md, "Finance scaffold routine").
 const financeScaffoldTag = "v0.8.0"
 
 // financeStripeVersion is the contrib/stripe release that app release pins;
