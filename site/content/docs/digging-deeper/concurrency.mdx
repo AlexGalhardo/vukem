@@ -1,0 +1,142 @@
+---
+title: Concurrency
+description: Run work side by side with a limit, cancellation on the first error and panics returned as errors, with the task package.
+---
+
+A dashboard needs the users, the orders and the revenue. Three queries one after the other take the sum of their times; side by side they take the slowest one. The `task` package runs functions concurrently, waits for all of them and tells you what went wrong.
+
+You will learn:
+
+- how to run a few different functions at once with `task.Run`;
+- how to process a list with a limit using `task.Map` and `task.Each`;
+- what happens on an error, a panic and a cancelled request.
+
+## The idea
+
+A [goroutine](https://go.dev/tour/concurrency/1) is cheap to start and easy to lose. `task` starts them for you and does not return until every one of them ended.
+
+| Function | Runs | Returns |
+| --- | --- | --- |
+| `task.Run(ctx, fns...)` | every function at once | the first error |
+| `task.Map(ctx, items, limit, fn)` | at most `limit` calls of `fn` at a time | the results in input order, or the first error |
+| `task.Each(ctx, items, limit, fn)` | the same, without results | the first error |
+
+## Quick start
+
+```go title="app/dashboard/load.go"
+package dashboard
+
+import (
+	"context"
+
+	"github.com/AlexGalhardo/vukem/task"
+)
+
+// Stats is what the dashboard shows.
+type Stats struct{ Users, Orders int }
+
+// Load queries both numbers at the same time.
+func Load(
+	ctx context.Context,
+	users, orders func(context.Context) (int, error),
+) (Stats, error) {
+	var s Stats
+
+	err := task.Run(ctx,
+		func(ctx context.Context) (err error) {
+			s.Users, err = users(ctx)
+			return err
+		},
+		func(ctx context.Context) (err error) {
+			s.Orders, err = orders(ctx)
+			return err
+		},
+	)
+
+	return s, err
+}
+```
+
+Each function writes its own field, so no lock is needed. Two functions that write the same variable need a [mutex](https://pkg.go.dev/sync#Mutex).
+
+## A list with a limit
+
+`Map` calls a function for every item and keeps the order of the input. The limit is how many calls run at the same time:
+
+```go title="app/media/sizes.go"
+package media
+
+import (
+	"context"
+
+	"github.com/AlexGalhardo/vukem/cpu"
+	"github.com/AlexGalhardo/vukem/task"
+)
+
+// Sizes measures every file, one per CPU at a time.
+func Sizes(
+	ctx context.Context,
+	paths []string,
+	size func(context.Context, string) (int64, error),
+) ([]int64, error) {
+	return task.Map(ctx, paths, cpu.Count(), size)
+}
+```
+
+Pick the limit from what the work waits for. CPU work follows `cpu.Count()`; calls to a remote API follow what that API accepts.
+
+A limit below 1 is an error. There is no value that means "no limit".
+
+## Errors and cancellation
+
+The first error cancels the `ctx` of the other functions. [`context.Cause(ctx)`](https://pkg.go.dev/context#Cause) returns that error to them.
+
+Nothing new starts after that, and the call returns only when the running functions ended. Pass `ctx` to your queries and HTTP calls, or the call waits for work nobody needs.
+
+`Map` returns `nil` on error. There are no partial results.
+
+When the parent context is cancelled (the client went away), nothing more starts. The error matches `context.Canceled` or `context.DeadlineExceeded`.
+
+The `ctx` your function receives is cancelled when the call returns. Do not keep it.
+
+## Panics
+
+A panic in one of your functions does not stop the process. It becomes a `*task.PanicError` and cancels the others, like any error.
+
+```go
+err := task.Each(ctx, files, 4, convert)
+
+if p, ok := errors.AsType[*task.PanicError](err); ok {
+	log.Error("convert panicked", "value", p.Value, "stack", string(p.Stack))
+}
+```
+
+The error message already carries the stack, so logging `err` is enough.
+
+## What it is not for
+
+The caller waits for every function. For other shapes of work, use another tool:
+
+| You want | Use |
+| --- | --- |
+| work that survives a restart and is retried | a [queue job](/docs/digging-deeper/queue) |
+| work on a timetable | the [scheduler](/docs/digging-deeper/scheduler) |
+
+## Security
+
+A limit is a safety control. Never start one goroutine for each item of a list a user controls; choose a limit in code, and bound the list too.
+
+## Testing
+
+`task` needs no fake: call your function and check the result. To test that a failure cancels the rest, return an error from one function and check `ctx.Err()` in another.
+
+[`testing/synctest`](https://pkg.go.dev/testing/synctest) runs such a test without real waits.
+
+## Next steps
+
+<CardGroup cols="2">
+<Card title="Queues" href="/docs/digging-deeper/queue" icon="layers">Work that must not be lost.</Card>
+<Card title="Scheduler" href="/docs/digging-deeper/scheduler" icon="rocket">Work on a timetable.</Card>
+</CardGroup>
+
+Package reference: [pkg.go.dev/github.com/AlexGalhardo/vukem/task](https://pkg.go.dev/github.com/AlexGalhardo/vukem/task).

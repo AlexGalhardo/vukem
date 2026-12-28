@@ -1,6 +1,6 @@
 # 008: `task`: concurrent work with cancellation
 
-- **Status:** todo
+- **Status:** done
 - **Track:** Core
 - **Effort:** S
 - **Depends on:** none
@@ -32,3 +32,13 @@ err = task.Each(ctx, files, 4, convert)
 
 - Tests for error, panic, parent cancellation, empty input and the concurrency limit.
 - One loop of the framework or an example uses it, as a proof of the API.
+
+## What was built
+
+`task.Run`, `task.Map`, `task.Each` and `*task.PanicError`, as sketched. Decisions:
+
+- `PanicError.Error()` includes the stack: a logged error is enough to find the panic. It unwraps to the panic value when that is an error.
+- `runtime.Goexit` inside a function is an error, never success.
+- Nothing starts after `ctx` is done. The error matches both `ctx.Err()` and `context.Cause(ctx)`; if every item had already succeeded, the call returns `nil`.
+- `Map` returns `nil` results on error.
+- Proof of the API: `vukem update:deps` uses `task.Map` instead of its own worker pool. It now stops at the first failed registry call instead of running all of them and reporting the last error.

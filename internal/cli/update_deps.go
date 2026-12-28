@@ -12,8 +12,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/AlexGalhardo/vukem/task"
 )
 
 const (
@@ -153,34 +154,6 @@ func isFrameworkSubmodule(path string) bool {
 	return strings.HasPrefix(path, frameworkModule+"/drivers/") || strings.HasPrefix(path, frameworkModule+"/contrib/")
 }
 
-// forEachParallel runs fn for every index in a small worker pool and returns the last error.
-func forEachParallel(n int, fn func(i int) error) error {
-	var (
-		wg   sync.WaitGroup
-		mu   sync.Mutex
-		fail error
-		sem  = make(chan struct{}, registryWorkers)
-	)
-
-	for i := range n {
-		sem <- struct{}{}
-
-		wg.Go(func() {
-			defer func() { <-sem }()
-
-			if err := fn(i); err != nil {
-				mu.Lock()
-				fail = err
-				mu.Unlock()
-			}
-		})
-	}
-
-	wg.Wait()
-
-	return fail
-}
-
 // planGoUpdates moves the framework submodules and every other direct requirement to its newest stable tag.
 // The core framework module follows the CLI and is handled by the caller.
 func planGoUpdates(ctx context.Context, proxy string, gomod []byte) ([]depChange, error) {
@@ -192,12 +165,8 @@ func planGoUpdates(ctx context.Context, proxy string, gomod []byte) ([]depChange
 		}
 	}
 
-	latest := make([]string, len(reqs))
-
-	err := forEachParallel(len(reqs), func(i int) (err error) {
-		latest[i], err = latestGoVersion(ctx, proxy, reqs[i].Path)
-
-		return err
+	latest, err := task.Map(ctx, reqs, registryWorkers, func(ctx context.Context, r goRequire) (string, error) {
+		return latestGoVersion(ctx, proxy, r.Path)
 	})
 	if err != nil {
 		return nil, err
@@ -288,12 +257,8 @@ func planJSUpdates(ctx context.Context, registry string, pkg packageJSON) ([]dep
 
 	slices.Sort(names)
 
-	packs := make([]npmPackument, len(names))
-
-	err := forEachParallel(len(names), func(i int) (err error) {
-		packs[i], err = fetchPackument(ctx, registry, names[i])
-
-		return err
+	packs, err := task.Map(ctx, names, registryWorkers, func(ctx context.Context, name string) (npmPackument, error) {
+		return fetchPackument(ctx, registry, name)
 	})
 	if err != nil {
 		return nil, err

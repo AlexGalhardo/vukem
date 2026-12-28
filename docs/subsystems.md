@@ -484,6 +484,22 @@ func Schedule(s *schedule.Schedule, app *vukem.App) {
 - Several replicas: each process running the scheduler fires every due task (no leader election). Tasks without `WithoutOverlapping()` run once per replica; `WithoutOverlapping()` with a shared lock store only skips a run while another replica still holds the lock, so a short task can still run on several replicas in the same minute (with the in-memory cache, locks are per process). Built-in prune tasks are idempotent; for run-once tasks use `OnOneServer()` with a shared cache, or set `SCHEDULE_IN_SERVE=false` and run a single `schedule:work`.
 - Tasks run concurrently; failures and panics are logged and do not stop other tasks. Command tasks run in the same process through `App.Call`.
 
+## Concurrent work
+
+```go
+err := task.Run(ctx, loadUsers, loadOrders)                  // every function at once
+parts, err := task.Map(ctx, chunks, cpu.Count(), transcribe) // at most cpu.Count() at a time
+err = task.Each(ctx, files, 4, convert)                      // Map without results
+```
+
+- The first error cancels the context of the other functions (its cause is that error), nothing new starts, and the call returns it only after every started function ended: no goroutine outlives the call. Functions must honor `ctx`; one that ignores it holds the call.
+- A panic becomes a `*task.PanicError` with `Value` and `Stack`; its message carries the stack, and it unwraps to the panic value when that is an error. `runtime.Goexit` is an error too, never success.
+- `Map` returns the results in input order, and `nil` on error: there are no partial results. A limit below 1 is an error, never "no limit".
+- A cancelled parent context starts nothing more; the call returns an error matching both `ctx.Err()` and `context.Cause(ctx)`. When every item had already succeeded, it returns `nil`.
+- `vukem update:deps` uses `task.Map` to query the registries.
+
+This is for work the caller waits for. See [Queue](#queue) for work it does not wait for.
+
 ## Redis
 
 `go get github.com/AlexGalhardo/vukem/drivers/redis` (go-redis v9; works with Redis 7+ and Valkey 8+, both run in CI).

@@ -15,7 +15,7 @@ These 23 plans bring to Vukem what Laravel Go v0.7.0 does better, from a compari
 | [005](005-queue-debounce.md) | Queue: debounced jobs | Queue | S-M | none | todo |
 | [006](006-queue-batches.md) | Queue: job batches | Queue | M-L | 004 | todo |
 | [007](007-workflows.md) | Durable workflows (`contrib/workflow`) | Queue | L | 001, 004 | todo |
-| [008](008-task-package.md) | `task`: concurrent work with cancellation | Core | S | none | todo |
+| [008](008-task-package.md) | `task`: concurrent work with cancellation | Core | S | none | done |
 | [009](009-ticks.md) | Ticks: repeated work inside the process | Core | S | none | todo |
 | [010](010-cache-flexible.md) | Cache: `Flexible`, stale while revalidate | Core | S | none | todo |
 | [011](011-mail-failover.md) | Mail: failover between transports | Core | S | none | todo |

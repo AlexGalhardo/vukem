@@ -110,6 +110,7 @@ export const navigation: NavCategory[] = [
       "events",
       "queue",
       "scheduler",
+      "concurrency",
       "sse",
       "broadcasting",
       "notifications",
