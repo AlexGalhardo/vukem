@@ -481,6 +481,16 @@ func (q *Queue) DispatchKindTx(ctx context.Context, ex database.Executor, kind s
 		return err
 	}
 
+	return q.sendTx(ctx, ex, m, h, nil)
+}
+
+// sendTx stores m with the transaction of ex, or after its commit on a driver that cannot. detached, when not nil,
+// gives the context an Inline driver runs the job with.
+func (q *Queue) sendTx(ctx context.Context, ex database.Executor, m *Message, h handler,
+	detached func(context.Context) (context.Context, context.CancelFunc),
+) error {
+	var err error
+
 	if tp, ok := q.driver.(TxPusher); ok {
 		if err := q.check(m); err != nil {
 			return err
@@ -505,7 +515,16 @@ func (q *Queue) DispatchKindTx(ctx context.Context, ex database.Executor, kind s
 		}
 	}
 
-	return q.afterCommit(ctx, ex, m, func(ctx context.Context) error { return q.send(ctx, m, h) })
+	return q.afterCommit(ctx, ex, m, func(ctx context.Context) error {
+		if detached != nil && q.inline() {
+			var cancel context.CancelFunc
+
+			ctx, cancel = detached(ctx)
+			defer cancel()
+		}
+
+		return q.send(ctx, m, h)
+	})
 }
 
 // afterCommit runs send once the transaction of ex commits, or now when ex
@@ -550,6 +569,13 @@ func (q *Queue) message(ctx context.Context, kind string, j any, opts []Option) 
 		return nil, handler{}, err
 	}
 
+	stamp(m, h, meta, scope, opts)
+
+	return m, h, nil
+}
+
+// stamp puts meta, whose scoping pairs are scope, into the message m built for h.
+func stamp(m *Message, h handler, meta map[string]string, scope []string, opts []Option) {
 	m.Meta = meta
 
 	// A unique or debounced job keeps one id per key, so it is marked only
@@ -563,17 +589,15 @@ func (q *Queue) message(ctx context.Context, kind string, j any, opts []Option) 
 		}
 
 		if debounced(m) {
-			m.ID = scopedID(debouncePrefix, kind, o.debounce.key, scope)
+			m.ID = scopedID(debouncePrefix, m.Kind, o.debounce.key, scope)
 		} else {
-			m.ID = scopedID("u:", kind, o.unique, scope)
+			m.ID = scopedID("u:", m.Kind, o.unique, scope)
 		}
 	}
 
 	if len(meta) > 0 && (!keyed || len(scope) > 0) {
 		m.ID = markValues(m.ID)
 	}
-
-	return m, h, nil
 }
 
 func (q *Queue) build(kind string, j any, opts []Option) (*Message, handler, error) {
