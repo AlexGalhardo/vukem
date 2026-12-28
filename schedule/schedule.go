@@ -80,13 +80,14 @@ func New(o Options) *Schedule {
 
 // Task is a scheduled unit of work; configure it with the chained methods.
 type Task struct {
-	name    string
-	run     func(ctx context.Context) error
-	cron    Cron
-	loc     *time.Location
-	overlap bool
-	lockTTL time.Duration
-	oneHost bool
+	name     string
+	run      func(ctx context.Context) error
+	cron     Cron
+	everySec int
+	loc      *time.Location
+	overlap  bool
+	lockTTL  time.Duration
+	oneHost  bool
 }
 
 // Func schedules fn under name.
@@ -132,13 +133,53 @@ func (s *Schedule) Tasks() []*Task { return s.tasks }
 // Name returns the task's label.
 func (t *Task) Name() string { return t.name }
 
-// Expression returns the cron expression.
-func (t *Task) Expression() string { return t.cron.String() }
+// Expression returns the cron expression, or "every Ns" for sub-minute tasks.
+func (t *Task) Expression() string {
+	if t.everySec > 0 {
+		interval := "every " + strconv.Itoa(t.everySec) + "s"
+		if t.cron.expr == "* * * * *" {
+			return interval
+		}
+
+		return interval + " (" + t.cron.expr + ")"
+	}
+
+	return t.cron.String()
+}
+
+// Interval returns the sub-minute interval set by [Task.EverySeconds], or
+// zero for tasks scheduled on a minute-level cron expression.
+func (t *Task) Interval() time.Duration { return time.Duration(t.everySec) * time.Second }
 
 // Cron sets a cron expression; it panics on a bad expression, so mistakes
 // surface at boot.
 func (t *Task) Cron(expr string) *Task {
 	t.cron = MustParseCron(expr)
+	t.everySec = 0
+
+	return t
+}
+
+// EverySeconds runs the task every n seconds, aligned to the clock (0, n,
+// 2n, … within each minute). n must be a positive divisor of 60 under 60
+// (1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30); any other value panics at boot.
+// Sub-minute tasks require [Schedule.Work] (serve or schedule:work);
+// schedule:run refuses them instead of running them silently once a minute.
+func (t *Task) EverySeconds(n int) *Task {
+	if n == 60 {
+		panic("schedule: EverySeconds(60): use EveryMinute")
+	}
+
+	if n <= 0 || n > 60 || 60%n != 0 {
+		panic(fmt.Sprintf(
+			"schedule: EverySeconds(%d) must be a positive divisor of 60 under 60 (1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30)",
+			n,
+		))
+	}
+
+	t.cron = MustParseCron("* * * * *")
+	t.everySec = n
+
 	return t
 }
 
@@ -185,10 +226,12 @@ func (t *Task) DailyAt(hhmm string) *Task {
 	return t.Cron(m + " " + h + " * * *")
 }
 
-// Weekdays restricts the task to Monday-Friday (keeps its time).
+// Weekdays restricts the task to Monday-Friday (keeps its time or sub-minute interval).
 func (t *Task) Weekdays() *Task {
 	f := strings.Fields(t.cronFields())
-	return t.Cron(f[0] + " " + f[1] + " " + f[2] + " " + f[3] + " 1-5")
+	t.cron = MustParseCron(f[0] + " " + f[1] + " " + f[2] + " " + f[3] + " 1-5")
+
+	return t
 }
 
 // WeeklyOn runs the task on weekday (0 = Sunday) at "HH:MM"; it panics on
@@ -242,6 +285,13 @@ var ErrLocksNotShared = errors.New(
 		"(CACHE_STORE=database, Redis, or a custom store implementing cache.Sharer)",
 )
 
+// ErrSubMinuteNeedsWork is returned by schedule:run when the schedule has a
+// task registered with [Task.EverySeconds]: an external minute cron would
+// silently run it only once a minute instead of at its interval.
+var ErrSubMinuteNeedsWork = errors.New(
+	"schedule: sub-minute tasks require schedule:work (or serve with SCHEDULE_IN_SERVE=true), not schedule:run",
+)
+
 // Validate reports configuration that cannot work: an OnOneServer task with
 // a lock store that is not shared by the servers ([cache.Shared]).
 func (s *Schedule) Validate() error {
@@ -257,8 +307,12 @@ func (s *Schedule) Validate() error {
 }
 
 // oneHostTTL keeps an occurrence's lock well past its minute, so a server
-// whose clock lags a little still finds it taken.
-const oneHostTTL = time.Hour
+// whose clock lags a little still finds it taken. Sub-minute tasks use a
+// shorter TTL to keep high-frequency lock keys bounded.
+const (
+	oneHostTTL          = time.Hour
+	oneHostSubMinuteTTL = 5 * time.Minute
+)
 
 func (t *Task) cronFields() string {
 	if m, ok := macros[strings.ToLower(t.cron.expr)]; ok {
@@ -297,11 +351,20 @@ func (s *Schedule) loc(t *Task) *time.Location {
 	return s.o.Location
 }
 
-// Due returns the tasks due at now (to the minute).
+// Due returns the tasks due at now (to the minute for cron tasks, and at
+// matching clock-aligned seconds for [Task.EverySeconds] tasks).
 func (s *Schedule) Due(now time.Time) []*Task {
+	return s.dueAt(now, true)
+}
+
+func (s *Schedule) dueAt(now time.Time, includeMinute bool) []*Task {
 	var out []*Task
 
 	for _, t := range s.tasks {
+		if !includeMinute && t.everySec == 0 {
+			continue
+		}
+
 		if s.due(t, now) {
 			out = append(out, t)
 		}
@@ -315,6 +378,10 @@ func (s *Schedule) Due(now time.Time) []*Task {
 // after the jump when it goes forward over its time); a wildcard hour
 // follows real time.
 func (s *Schedule) due(t *Task, now time.Time) bool {
+	if t.everySec > 0 && now.Second()%t.everySec != 0 {
+		return false
+	}
+
 	loc := s.loc(t)
 	local := now.In(loc)
 
@@ -346,19 +413,39 @@ func wallClock(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, time.UTC)
 }
 
-// Next returns when t runs next after now.
-func (s *Schedule) Next(t *Task, now time.Time) time.Time { return t.cron.Next(now.In(s.loc(t))) }
+// Next returns when t runs next strictly after now.
+func (s *Schedule) Next(t *Task, now time.Time) time.Time {
+	loc := s.loc(t)
+	if t.everySec == 0 {
+		return t.cron.Next(now.In(loc))
+	}
+
+	cur := now.In(loc)
+	nextSec := (cur.Second()/t.everySec + 1) * t.everySec
+	base := time.Date(cur.Year(), cur.Month(), cur.Day(), cur.Hour(), cur.Minute(), 0, 0, loc)
+	candidate := base.Add(time.Duration(nextSec) * time.Second)
+
+	if t.cron.Matches(candidate) {
+		return candidate
+	}
+
+	return t.cron.Next(candidate.Add(-time.Second))
+}
 
 // RunDue runs the tasks due at now concurrently and waits for them. Task
 // errors are logged and joined into the result.
 func (s *Schedule) RunDue(ctx context.Context, now time.Time) error {
+	return s.runTasks(ctx, s.Due(now), now)
+}
+
+func (s *Schedule) runTasks(ctx context.Context, tasks []*Task, now time.Time) error {
 	var (
 		wg   sync.WaitGroup
 		mu   sync.Mutex
 		errs []error
 	)
 
-	for _, t := range s.Due(now) {
+	for _, t := range tasks {
 		wg.Go(func() {
 			if err := s.runTask(ctx, t, now); err != nil {
 				mu.Lock()
@@ -391,9 +478,16 @@ func (s *Schedule) runTask(ctx context.Context, t *Task, now time.Time) (err err
 		}
 
 		// Never released: the occurrence stays taken until the lock expires.
-		key := "schedule:one:" + s.ns() + t.name + ":" + now.UTC().Format("2006-01-02T15:04")
+		// Seconds are added only for sub-minute tasks so minute-level keys
+		// never change.
+		format, ttl := "2006-01-02T15:04", oneHostTTL
+		if t.everySec > 0 {
+			format, ttl = "2006-01-02T15:04:05", oneHostSubMinuteTTL
+		}
 
-		ok, err := s.o.Locks.NewLock(key, oneHostTTL).TryAcquire(ctx)
+		key := "schedule:one:" + s.ns() + t.name + ":" + now.UTC().Format(format)
+
+		ok, err := s.o.Locks.NewLock(key, ttl).TryAcquire(ctx)
 		if err != nil {
 			return fmt.Errorf("lock: %w", err)
 		}
@@ -437,9 +531,11 @@ func (s *Schedule) runTask(ctx context.Context, t *Task, now time.Time) (err err
 	return t.run(ctx)
 }
 
-// Work runs due tasks at the start of every minute until ctx is cancelled,
-// then waits for running tasks up to Options.StopTimeout and cancels their
-// context. now is the clock (time.Now if nil).
+// Work runs due tasks at each clock-aligned tick (every minute when all
+// tasks are minute-level, or the greatest common divisor of sub-minute
+// intervals and 60s) until ctx is cancelled, then waits for running tasks
+// up to Options.StopTimeout and cancels their context. now is the clock
+// (time.Now if nil).
 func (s *Schedule) Work(ctx context.Context, now func() time.Time) error {
 	if now == nil {
 		now = time.Now
@@ -450,11 +546,26 @@ func (s *Schedule) Work(ctx context.Context, now func() time.Time) error {
 	taskCtx, cancelTasks := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelTasks()
 
-	var wg sync.WaitGroup
+	step := s.tickStep()
+
+	var (
+		wg   sync.WaitGroup
+		last time.Time
+	)
 
 	for {
-		next := now().Truncate(time.Minute).Add(time.Minute)
-		timer := time.NewTimer(next.Sub(now()))
+		cur := now()
+		next := cur.Truncate(step).Add(step)
+		if !last.IsZero() && !next.After(last) {
+			next = last.Add(step)
+		}
+
+		wait := next.Sub(cur)
+		if wait < 0 {
+			wait = 0
+		}
+
+		timer := time.NewTimer(wait)
 
 		select {
 		case <-ctx.Done():
@@ -465,9 +576,33 @@ func (s *Schedule) Work(ctx context.Context, now func() time.Time) error {
 		case <-timer.C:
 		}
 
-		// runTask logs every failure; the joined error adds nothing here.
-		wg.Go(func() { _ = s.RunDue(taskCtx, next) })
+		last = next
+		at := next
+
+		if due := s.dueAt(at, at.Second() == 0); len(due) > 0 {
+			// runTask logs every failure; the joined error adds nothing here.
+			wg.Go(func() { _ = s.runTasks(taskCtx, due, at) })
+		}
 	}
+}
+
+func (s *Schedule) tickStep() time.Duration {
+	step := 60
+	for _, t := range s.tasks {
+		if t.everySec > 0 {
+			step = gcd(step, t.everySec)
+		}
+	}
+
+	return time.Duration(step) * time.Second
+}
+
+func gcd(a, b int) int {
+	for b != 0 {
+		a, b = b, a%b
+	}
+
+	return a
 }
 
 func (s *Schedule) drain(ctx context.Context, wg *sync.WaitGroup, cancelTasks context.CancelFunc) {

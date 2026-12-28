@@ -898,6 +898,49 @@ func TestScheduleCommands(t *testing.T) {
 	}
 }
 
+func TestScheduleSubMinuteCommands(t *testing.T) {
+	t.Parallel()
+
+	var (
+		out bytes.Buffer
+		ran bool
+	)
+
+	build := func(opts ...Option) (*App, error) {
+		return New(append(opts,
+			WithStdout(&out),
+			WithClock(func() time.Time { return time.Date(2026, 10, 16, 11, 0, 7, 0, time.UTC) }),
+			WithSchedule(func(s *schedule.Schedule, _ *App) {
+				s.Func("heartbeat", func(context.Context) error { ran = true; return nil }).EverySeconds(10)
+			}),
+		)...)
+	}
+
+	run := func(args ...string) (string, error) {
+		out.Reset()
+
+		getenv := func(k string) (string, bool) {
+			v, ok := map[string]string{"APP_KEY": testKey, "APP_ENV": "test"}[k]
+			return v, ok
+		}
+
+		err := RunMain(t.Context(), append([]string{"app"}, args...), getenv, build)
+
+		return out.String(), err
+	}
+
+	if _, err := run("schedule:run"); !errors.Is(err, schedule.ErrSubMinuteNeedsWork) || ran {
+		t.Fatalf("schedule:run = %v (ran=%v), want ErrSubMinuteNeedsWork without running", err, ran)
+	}
+
+	listing, err := run("schedule:list")
+	if err != nil || !strings.Contains(listing, "heartbeat") ||
+		!strings.Contains(listing, "every 10s") ||
+		!strings.Contains(listing, "2026-10-16T11:00:10Z") {
+		t.Fatalf("schedule:list = %q %v", listing, err)
+	}
+}
+
 func TestScheduleErrorsAndCall(t *testing.T) {
 	t.Parallel()
 
