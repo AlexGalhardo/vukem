@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/AlexGalhardo/vukem/database"
@@ -177,6 +178,21 @@ type Notifier struct {
 	db  *database.DB
 	ids *ulid.Generator
 	now func() time.Time
+
+	mu   sync.RWMutex
+	fake *Fake
+}
+
+// RecordTo makes Send and SendTx validate inputs and record notifications
+// into f instead of running their channels (for tests; read them with
+// [Sent] and [SentTo]). Inside a [*database.Tx] (SendTx), notifications are
+// recorded only if the transaction commits. RecordTo(nil) restores normal
+// delivery. Safe for concurrent use.
+func (nf *Notifier) RecordTo(f *Fake) {
+	nf.mu.Lock()
+	defer nf.mu.Unlock()
+
+	nf.fake = f
 }
 
 // New returns a Notifier over db; now stamps created_at and read_at
@@ -220,6 +236,21 @@ func (nf *Notifier) SendTx(
 
 	now := nf.now().UTC()
 	s := Stored{ID: nf.ids.At(now), UserID: userID, Kind: kind, Data: data, CreatedAt: now}
+
+	nf.mu.RLock()
+	fake := nf.fake
+	nf.mu.RUnlock()
+
+	if fake != nil {
+		if tx, ok := ex.(*database.Tx); ok {
+			tx.AfterCommit(func(context.Context) { fake.record(s, n) })
+			return s, nil
+		}
+
+		fake.record(s, n)
+
+		return s, nil
+	}
 
 	for _, ch := range channels {
 		if err := ch(ctx, ex, s, n); err != nil {

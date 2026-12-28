@@ -297,6 +297,7 @@ type Tool struct {
 	path    string
 	prlimit string
 	version string
+	fake    *Fake
 }
 
 // Find resolves the binary, applies the defaults, reads the version and
@@ -446,6 +447,10 @@ type RunOptions struct {
 // The returned Result is filled as for Run, and a non-zero exit is an error
 // wrapping [ErrRun].
 func (t *Tool) RunWith(ctx context.Context, o RunOptions, args ...string) (Result, error) {
+	if t.fake != nil {
+		return t.fake.RunWith(ctx, o, args...)
+	}
+
 	if o.Stdout != nil {
 		return t.run(ctx, o.Dir, o.Stdout, o.Stderr, o.Stdin, args)
 	}
@@ -539,6 +544,10 @@ func (s *stdinReader) failure() error {
 // [Config.Timeout] ([DefaultTimeout], 5 minutes, when zero), which is shorter
 // than a long transcode or ingest: pass a ctx with the deadline you want.
 func (t *Tool) RunStream(ctx context.Context, dir string, w io.Writer, args ...string) (Result, error) {
+	if t.fake != nil {
+		return t.fake.RunStream(ctx, dir, w, args...)
+	}
+
 	if w == nil {
 		return Result{}, fmt.Errorf("%w: RunStream needs a writer", ErrRun)
 	}
@@ -554,6 +563,10 @@ func (t *Tool) RunStream(ctx context.Context, dir string, w io.Writer, args ...s
 func (t *Tool) RunStreams(
 	ctx context.Context, dir string, stdout, stderr io.Writer, args ...string,
 ) (Result, error) {
+	if t.fake != nil {
+		return t.fake.RunStreams(ctx, dir, stdout, stderr, args...)
+	}
+
 	if stdout == nil || stderr == nil {
 		return Result{}, fmt.Errorf("%w: RunStreams needs two writers", ErrRun)
 	}

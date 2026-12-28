@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/AlexGalhardo/vukem/broadcast"
 	"github.com/AlexGalhardo/vukem/database"
 	"github.com/AlexGalhardo/vukem/mail"
 	"github.com/AlexGalhardo/vukem/notify"
@@ -141,7 +142,8 @@ func TestPrune(t *testing.T) {
 func TestSendValidates(t *testing.T) {
 	t.Parallel()
 
-	nf, _, _ := newNotifier(t)
+	nf := notify.New(nil, nil)
+	nf.RecordTo(notify.NewFake())
 
 	if _, err := nf.Send(t.Context(), "u1", commentReplied{}); !errors.Is(err, notify.ErrNoChannels) {
 		t.Errorf("Send without channels = %v, want ErrNoChannels", err)
@@ -169,7 +171,7 @@ func TestSendTxRollback(t *testing.T) {
 		return nil
 	})
 
-	pub := &publisher{}
+	pub := broadcast.NewFake()
 	boom := errors.New("boom")
 
 	err := db.Tx(ctx, func(tx *database.Tx) error {
@@ -185,8 +187,8 @@ func TestSendTxRollback(t *testing.T) {
 		t.Fatalf("Tx = %v", err)
 	}
 
-	if n, _ := nf.Unread(ctx, "u1"); n != 0 || len(pub.events) != 0 {
-		t.Errorf("after rollback: unread %d, broadcasts %v", n, pub.events)
+	if n, _ := nf.Unread(ctx, "u1"); n != 0 || len(pub.Messages()) != 0 {
+		t.Errorf("after rollback: unread %d, broadcasts %v", n, pub.Messages())
 	}
 
 	err = db.Tx(ctx, func(tx *database.Tx) error {
@@ -207,8 +209,9 @@ func TestSendTxRollback(t *testing.T) {
 		)
 	}
 
-	if want := []string{"private-user.u1 comment.replied"}; !cmp.Equal(pub.events, want) {
-		t.Errorf("broadcasts = %v, want %v", pub.events, want)
+	msgs := pub.OnChannel("private-user.u1")
+	if len(msgs) != 1 || msgs[0].Event != "comment.replied" {
+		t.Errorf("broadcasts = %+v, want one comment.replied on private-user.u1", msgs)
 	}
 }
 
@@ -223,18 +226,6 @@ func TestMailSkipsWhenBuildReturnsNil(t *testing.T) {
 	if _, err := nf.Send(t.Context(), "u1", commentReplied{}, notify.Mail(m, skip)); err != nil {
 		t.Errorf("Send with a skipped mail = %v", err)
 	}
-}
-
-type publisher struct{ events []string }
-
-func (p *publisher) Publish(_ context.Context, channel, event string, data any) error {
-	if _, ok := data.(notify.Stored); !ok {
-		return errors.New("data is not a notify.Stored")
-	}
-
-	p.events = append(p.events, channel+" "+event)
-
-	return nil
 }
 
 func userChannel(userID string) string { return "private-user." + userID }

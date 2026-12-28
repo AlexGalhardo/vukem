@@ -455,37 +455,37 @@ func TestSubscribe_Limits(t *testing.T) {
 func TestListener_BroadcastsFromEventsBus(t *testing.T) {
 	t.Parallel()
 
+	fake := broadcast.NewFake()
 	b := newServer(t, broadcast.Config{})
+	b.RecordTo(fake)
+
 	bus := events.New(nil, 1)
 	bus.Register(broadcast.Listener[PostPublished](b))
 
-	sub, err := b.Subscribe(t.Context(), "posts")
-	must(t, err)
-
 	must(t, bus.Dispatch(t.Context(), PostPublished{ID: 5}))
 
-	if got := recv(t, sub); string(got.Data) != `{"id":5,"title":""}` {
-		t.Errorf("data = %s", got.Data)
+	if diff := cmp.Diff([]PostPublished{{ID: 5}}, broadcast.Dispatched[PostPublished](fake)); diff != "" {
+		t.Errorf("Dispatched (-want +got):\n%s", diff)
 	}
 }
 
 func TestQueued_BroadcastsFromQueueJob(t *testing.T) {
 	t.Parallel()
 
+	fake := broadcast.NewFake()
 	b := newServer(t, broadcast.Config{})
+	b.RecordTo(fake)
+
 	q := queue.New(queue.Sync{}, nil)
 	bus := events.New(nil, 1)
 	bus.Register(broadcast.Queued[PostPublished](b, "broadcast.post_published"))
 	must(t, q.Register(bus.Jobs()...))
 	bus.SetQueue(func() (events.Enqueuer, error) { return q, nil })
 
-	sub, err := b.Subscribe(t.Context(), "posts")
-	must(t, err)
-
 	must(t, bus.Dispatch(t.Context(), PostPublished{ID: 6, Title: "q"}))
 
-	if got := recv(t, sub); string(got.Data) != `{"id":6,"title":"q"}` {
-		t.Errorf("data = %s", got.Data)
+	if diff := cmp.Diff([]PostPublished{{ID: 6, Title: "q"}}, broadcast.Dispatched[PostPublished](fake)); diff != "" {
+		t.Errorf("Dispatched (-want +got):\n%s", diff)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"net/netip"
 	"time"
 
@@ -43,4 +44,20 @@ func ExampleAllowed() {
 	// 127.0.0.1 false
 	// 10.0.0.5 false
 	// 169.254.169.254 false
+}
+
+func ExampleFake() {
+	fake := httpclient.NewFake().
+		JSON("GET", "https://api.example.com/users/*", http.StatusOK, map[string]string{"name": "Ada"})
+
+	resp, err := fake.Client().Get("https://api.example.com/users/1")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+	fmt.Println(resp.StatusCode, string(body), len(fake.Requests()))
+	// Output: 200 {"name":"Ada"} 1
 }
