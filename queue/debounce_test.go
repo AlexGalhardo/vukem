@@ -421,3 +421,125 @@ func TestDebounceRetryYieldsToANewerJob(t *testing.T) {
 		t.Errorf("Pending() = %d, %v, want the newer job only", n, err)
 	}
 }
+
+// Replacing a waiting debounced job with one that carries no propagated values
+// clears the stored metadata so the newer payload never inherits a stale identity.
+func TestSecurity_A01_QueueDebounceClearsStaleMeta(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range debounceRigs() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			clock := &fakeClock{now: retryStart}
+			db := openSQLite(t)
+
+			var driver queue.Driver
+			if name == "memory" {
+				m := queue.NewMemory()
+				m.SetClock(clock.Now)
+				driver = m
+			} else {
+				driver = newDatabaseDriver(t, db, queue.DatabaseOptions{Now: clock.Now})
+			}
+
+			var seen []string
+
+			q := newQueue(t, driver, queue.Handle(func(ctx context.Context, j sendInvoice) error {
+				seen = append(seen, fmt.Sprintf("%d:%s", j.OrderID, valueIn(ctx, "actor")))
+				return nil
+			}))
+			q.SetClock(clock.Now)
+
+			if err := q.Propagate(valueOf("actor")); err != nil {
+				t.Fatal(err)
+			}
+
+			opt := queue.Debounce("report", 30*time.Second, time.Minute)
+
+			// First dispatch carries an unscoped identity; second carries none.
+			if err := q.Dispatch(with(t.Context(), "actor", "alice"), sendInvoice{OrderID: 1}, opt); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := q.Dispatch(t.Context(), sendInvoice{OrderID: 2}, opt); err != nil {
+				t.Fatal(err)
+			}
+
+			clock.Advance(30 * time.Second)
+			drain(t, q)
+
+			if diff := cmp.Diff([]string{"2:"}, seen); diff != "" {
+				t.Errorf("runs saw (-want +got):\n%s", diff)
+			}
+
+			// Same check when the replacement happens inside DispatchTx.
+			seen = nil
+
+			if err := q.Dispatch(with(t.Context(), "actor", "bob"), sendInvoice{OrderID: 3}, opt); err != nil {
+				t.Fatal(err)
+			}
+
+			err := db.Tx(t.Context(), func(tx *database.Tx) error {
+				return q.DispatchTx(t.Context(), tx, sendInvoice{OrderID: 4}, opt)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			clock.Advance(30 * time.Second)
+			drain(t, q)
+
+			if diff := cmp.Diff([]string{"4:"}, seen); diff != "" {
+				t.Errorf("DispatchTx runs saw (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// Debouncing without propagated values keeps working on an unmigrated jobs
+// table that has no meta column, while a dispatch with values still fails closed.
+func TestDebounceWithoutMetaColumn(t *testing.T) {
+	t.Parallel()
+
+	clock := &fakeClock{now: retryStart}
+	db := openSQLite(t)
+	d := newDatabaseDriver(t, db, queue.DatabaseOptions{Now: clock.Now})
+	exec(t, db, `ALTER TABLE jobs DROP COLUMN meta`)
+
+	var seen []int64
+
+	q := newQueue(t, d, queue.Handle(func(_ context.Context, j sendInvoice) error {
+		seen = append(seen, j.OrderID)
+		return nil
+	}))
+	q.SetClock(clock.Now)
+
+	if err := q.Propagate(valueOf("actor")); err != nil {
+		t.Fatal(err)
+	}
+
+	opt := queue.Debounce("report", 30*time.Second, time.Minute)
+
+	if err := q.Dispatch(t.Context(), sendInvoice{OrderID: 1}, opt); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.Tx(t.Context(), func(tx *database.Tx) error {
+		return q.DispatchTx(t.Context(), tx, sendInvoice{OrderID: 2}, opt)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	err := q.Dispatch(with(t.Context(), "actor", "alice"), sendInvoice{OrderID: 3}, opt)
+	if !errors.Is(err, queue.ErrNoMetaColumn) {
+		t.Errorf("Dispatch with meta = %v, want ErrNoMetaColumn", err)
+	}
+
+	clock.Advance(30 * time.Second)
+	drain(t, q)
+
+	if diff := cmp.Diff([]int64{2}, seen); diff != "" {
+		t.Errorf("runs saw (-want +got):\n%s", diff)
+	}
+}
