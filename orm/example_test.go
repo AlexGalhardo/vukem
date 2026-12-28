@@ -299,6 +299,37 @@ func ExampleUpsertMany() {
 	// Output: [1 5 1]
 }
 
+type exampleParams struct {
+	ctx    context.Context
+	values map[string]string
+}
+
+func (p exampleParams) Context() context.Context { return p.ctx }
+func (p exampleParams) Param(name string) string { return p.values[name] }
+
+func ExampleFromParam() {
+	db, ctx := queryExampleDB()
+	defer db.Close()
+
+	// In HTTP handlers, pass *web.Ctx directly as the first argument.
+	c := exampleParams{ctx: ctx, values: map[string]string{"book": "1"}}
+
+	book, err := orm.FromParam[Book](c, db, "book")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	scoped, err := orm.QueryOf[Book](db).Where("author_id", 1).FromParam(c, "book")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	fmt.Println(book.Title, scoped.Title)
+	// Output: Go Go
+}
+
 func ExampleRaw() {
 	db, ctx := queryExampleDB()
 	defer db.Close()

@@ -213,3 +213,4 @@ Exported identifiers added after the inventory above, each additive under the [s
 | `vukem` | `App.Background`, `App.WaitBackground`, `BackgroundConfig`, `ErrBackgroundFull`, `ErrBackgroundClosed` | Bounded work after the response, drained at shutdown |
 | `mail` | `Failover`, `FailoverTransport`, `FailoverTransport.SetLogger` | Failover across mail transports on pre-acceptance errors |
 | `schedule` | `Task.EverySeconds`, `Task.Interval`, `ErrSubMinuteNeedsWork` | Sub-minute clock-aligned intervals in the scheduler |
+| `orm` | `ParamReader`, `BindOption`, `ByColumn`, `AsULID`, `FromParam`, `Query.FromParam` | Explicit route model binding without importing `web` |

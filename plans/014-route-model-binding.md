@@ -1,6 +1,6 @@
 # 014: Route model binding
 
-- **Status:** todo
+- **Status:** done
 - **Track:** Core
 - **Effort:** S-M
 - **Depends on:** none
@@ -31,3 +31,13 @@ post, err := orm.FromParam(c, orm.QueryOf[models.Post](db).Where("published", tr
 
 - Works with composite keys or refuses them clearly.
 - A `TestSecurity_*` test shows that a scoped query never returns a row of another tenant.
+
+## Result
+
+Added `orm.ParamReader`, `orm.BindOption`, `orm.ByColumn`, `orm.AsULID`, `orm.FromParam[T]` and `orm.Query[T].FromParam`, plus the `orm:"ulid"` struct tag.
+
+- `orm.FromParam[T](c, ex, name, opts...)` handles direct executor lookups, and `Query[T].FromParam(c, name, opts...)` handles scoped queries (Go type unions do not allow interfaces with methods such as `database.Executor`, and a method on `Query[T]` composes cleanly with `Where`, `Scope`, `With`, `WithTrashed` and `LockForUpdate`).
+- `*web.Ctx` satisfies `orm.ParamReader` directly (`Context()` and `Param(name) string`), keeping `orm` completely free of `web`.
+- Malformed or empty values (non-integers, overflows, bad `encoding.TextUnmarshaler` such as `uuid.UUID`, and invalid ULIDs via `orm:"ulid"` or `orm.AsULID()`) return `orm.ErrNotFound` without querying the database.
+- Composite primary keys are refused via `singleKey("FromParam")` unless `orm.ByColumn` names a single column; `OR` conditions on scoped queries are parenthesized via `grouped()`.
+- `TestSecurity_A01_FromParamScopedQueryIsolatesTenants` verifies tenant isolation end-to-end through `router.Router` and `*web.Ctx`.
