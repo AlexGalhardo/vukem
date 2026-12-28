@@ -96,6 +96,9 @@ type field struct {
 	// readonly columns are read but never written by Create, CreateMany
 	// or Update (orm:"readonly"): generated or trigger-maintained columns.
 	readonly bool
+	// ulid marks a string column holding ULIDs (orm:"ulid"), so FromParam
+	// rejects malformed ULIDs before querying the database.
+	ulid bool
 }
 
 type meta struct {
@@ -177,12 +180,12 @@ func buildMeta(rt reflect.Type) *meta {
 			continue // embedded duplicates: the shallowest field wins (VisibleFields order)
 		}
 
-		readonly, isCount := m.applyTag(rt, f, col)
+		readonly, isULID, isCount := m.applyTag(rt, f, col)
 		if isCount {
 			continue
 		}
 
-		fd := field{column: col, index: f.Index, typ: f.Type, readonly: readonly}
+		fd := field{column: col, index: f.Index, typ: f.Type, readonly: readonly, ulid: isULID}
 		m.fields = append(m.fields, fd)
 		m.byColumn[col] = fd
 
@@ -224,9 +227,10 @@ func buildMeta(rt reflect.Type) *meta {
 
 // applyTag handles the orm tag options that give a field a role besides
 // being a column: orm:"count:<Relation>" (the field is not a column, the
-// result says so) and orm:"version" (the column is the optimistic lock).
-func (m *meta) applyTag(rt reflect.Type, f reflect.StructField, col string) (readonly, isCount bool) {
-	readonly, count, version := columnTag(rt, f)
+// result says so), orm:"version" (the column is the optimistic lock), and
+// orm:"ulid" (a string column holding ULIDs).
+func (m *meta) applyTag(rt reflect.Type, f reflect.StructField, col string) (readonly, isULID, isCount bool) {
+	readonly, isULID, count, version := columnTag(rt, f)
 
 	if count != "" {
 		if f.Type.Kind() != reflect.Int64 {
@@ -235,7 +239,11 @@ func (m *meta) applyTag(rt reflect.Type, f reflect.StructField, col string) (rea
 
 		m.counts[count] = f.Index
 
-		return readonly, true
+		return readonly, false, true
+	}
+
+	if isULID && f.Type.Kind() != reflect.String {
+		panic(fmt.Sprintf("orm: %s.%s is tagged orm:\"ulid\" but is not a string", rt, f.Name))
 	}
 
 	if version {
@@ -250,7 +258,7 @@ func (m *meta) applyTag(rt reflect.Type, f reflect.StructField, col string) (rea
 		m.version = col
 	}
 
-	return readonly, false
+	return readonly, isULID, false
 }
 
 // checkRelations panics on a belongs-to without its foreign key column and on
@@ -276,16 +284,18 @@ func (m *meta) checkRelations(rt reflect.Type) {
 }
 
 // columnTag parses the orm tag of a column field: "readonly" marks a column
-// the ORM reads but never writes, "count:<Relation>" turns the field into the
-// target of WithCount (it is not a column), "version" makes it the
-// optimistic lock counter.
-func columnTag(rt reflect.Type, f reflect.StructField) (readonly bool, count string, version bool) {
+// the ORM reads but never writes, "ulid" validates string route parameters
+// as ULIDs, "count:<Relation>" turns the field into the target of WithCount
+// (it is not a column), "version" makes it the optimistic lock counter.
+func columnTag(rt reflect.Type, f reflect.StructField) (readonly, isULID bool, count string, version bool) {
 	for opt := range strings.SplitSeq(f.Tag.Get("orm"), ",") {
 		opt = strings.TrimSpace(opt)
 
 		switch {
 		case opt == "readonly":
 			readonly = true
+		case opt == "ulid":
+			isULID = true
 		case opt == "version":
 			version = true
 		case strings.HasPrefix(opt, "count:"):
@@ -296,7 +306,7 @@ func columnTag(rt reflect.Type, f reflect.StructField) (readonly bool, count str
 		}
 	}
 
-	return readonly, count, version
+	return readonly, isULID, count, version
 }
 
 // keysOf returns the primary key columns of rt: CompositeKeyer, then

@@ -489,6 +489,38 @@ ORDER BY "id" DESC LIMIT 10
 -- args: [200]
 ```
 
+### Route model binding
+
+Load a model from a route parameter explicitly with `orm.FromParam` or `Query.FromParam`, without hidden router lookups:
+
+```go title="app/controllers/posts.go"
+func (h *Posts) Show(c *web.Ctx) error {
+	post, err := orm.FromParam[models.Post](c, h.db, "post")
+	if err != nil {
+		return err // orm.ErrNotFound answers 404
+	}
+
+	return c.JSON(http.StatusOK, post)
+}
+
+func (h *Posts) ShowPublished(c *web.Ctx) error {
+	post, err := orm.QueryOf[models.Post](h.db).
+		Where("published", true).
+		Scope(tenancy.Scope[models.Post](c.Context(), "tenant_id")).
+		FromParam(c, "slug", orm.ByColumn("slug"))
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(http.StatusOK, post)
+}
+```
+
+- `*web.Ctx` satisfies `orm.ParamReader` directly (`Context()` and `Param(name)`), so `orm` never imports `web`.
+- Invalid key formats (empty value, non-integer for integer keys, malformed `uuid.UUID` or other `encoding.TextUnmarshaler` types, or invalid ULIDs on `orm:"ulid"` fields or with `orm.AsULID()`) return `orm.ErrNotFound` without hitting the database.
+- Scoped queries keep tenancy, ownership, soft deletes, eager loads (`With`) and row locks explicit, and parenthesize any `OR` conditions so they cannot bypass the parameter filter.
+- Composite-key models are refused clearly unless `orm.ByColumn` names a single column.
+
 ## Pagination
 
 `Paginate(ctx, page, perPage)` returns one page and the total count. `page` is 1-based; values below 1 become 1. `perPage` is clamped to 1..`orm.DefaultMaxPerPage` (100), and the page reports the value it used.
