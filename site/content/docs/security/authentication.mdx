@@ -325,6 +325,32 @@ Declare it on the value receiver `(u User)`, not `(u *User)`: `NewSessionGuard` 
 
 A rejected remember cookie logs `auth.remember_rejected`; a session ended by a version change logs `auth.session_revoked`.
 
+Outside an HTTP request (such as a desktop or CLI front end that talks to the database directly), use `*auth.RememberStore` without cookies:
+
+```go
+store := auth.NewRememberStore(db)
+store.Now = app.Now // optional: drive expiry from the app clock
+
+// Issue a single-use token (bound to AuthSessionVersion when implemented).
+raw, err := store.Issue(ctx, user, 30*24*time.Hour)
+
+// Redeem once (atomic single use, constant-time hash check).
+// For SessionVersioner users, pass a version lookup so password resets end tokens.
+userID, err := store.RedeemWithVersion(ctx, raw, func(ctx context.Context, id string) (int64, error) {
+	u, err := users.ByID(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	return u.AuthSessionVersion(), nil
+})
+
+// Sign out one device, or revoke every remembered device of the user.
+_ = store.Revoke(ctx, raw)
+_ = store.RevokeAll(ctx, userID)
+```
+
+For users that do not implement `SessionVersioner`, `store.Redeem(ctx, raw)` redeems without a version lookup (tokens issued with a non-zero session version fail closed with `auth.ErrInvalidToken`). Any malformed, wrong, expired, replayed or mismatched-version token returns `auth.ErrInvalidToken`; a failing store or version lookup returns its error without burning the token.
+
 ### Signing in as another user (impersonation)
 
 Support staff sometimes need to see exactly what a user sees. `Impersonate` signs the current user, the **actor**, in as another user for a limited time. It does not check who the actor is: put the route behind an admin-only [gate](/docs/security/authorization).

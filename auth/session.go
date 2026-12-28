@@ -416,7 +416,7 @@ func (g *SessionGuard[U]) User(c *web.Ctx) (U, error) {
 func (g *SessionGuard[U]) cookieName() string { return "remember_" + g.name }
 
 func (g *SessionGuard[U]) issueRemember(c *web.Ctx, u U) error {
-	value, err := g.remember.create(c.Context(), u.AuthID(), sessionVersion(u), time.Now().Add(g.RememberFor))
+	value, err := g.remember.Issue(c.Context(), u, g.RememberFor)
 	if err != nil {
 		return err
 	}
@@ -493,18 +493,145 @@ func (g *SessionGuard[U]) fromRemember(c *web.Ctx) (U, bool, error) {
 	return u, true, nil
 }
 
-// RememberStore keeps remember-me tokens: the cookie holds "<id>.<secret>"
-// and only SHA-256(secret) is stored. Table (created by install:auth):
-// remember_tokens(id TEXT PRIMARY KEY, user_id TEXT, hash TEXT, expires_at TIMESTAMP).
+// RememberStore keeps remember-me tokens: the plain token holds
+// "<id>.<secret>" and only SHA-256(secret) is stored (bound to
+// AuthSessionVersion when the user implements [SessionVersioner]). Table
+// (created by install:auth): remember_tokens(id TEXT PRIMARY KEY,
+// user_id TEXT, hash TEXT, expires_at TIMESTAMP).
 type RememberStore struct {
+	// Now is the clock for issue and expiry checks (default time.Now). Set
+	// it to app.Now so a fake clock (vukem.WithClock,
+	// vukemtest.Options.Clock) drives remember-me expiry.
+	Now func() time.Time
+
 	ex    database.Executor
 	table string
-	now   func() time.Time
 }
 
 // NewRememberStore uses the remember_tokens table.
 func NewRememberStore(ex database.Executor) *RememberStore {
-	return &RememberStore{ex: primaryExecutor(ex), table: "remember_tokens", now: time.Now}
+	return &RememberStore{ex: primaryExecutor(ex), table: "remember_tokens", Now: time.Now}
+}
+
+func (r *RememberStore) now() time.Time {
+	if r.Now == nil {
+		return time.Now()
+	}
+
+	return r.Now()
+}
+
+// Issue creates a single-use remember-me token for user valid for ttl and
+// returns the plain "<id>.<secret>" value; only SHA-256(secret) is stored
+// (bound to AuthSessionVersion when user implements [SessionVersioner]).
+// A nil user, an empty AuthID or a non-positive ttl is refused.
+func (r *RememberStore) Issue(
+	ctx context.Context,
+	user interface{ AuthID() string },
+	ttl time.Duration,
+) (string, error) {
+	if user == nil || user.AuthID() == "" {
+		return "", errors.New("auth: remember token needs a user with a non-empty AuthID")
+	}
+
+	if ttl <= 0 {
+		return "", errors.New("auth: remember token ttl must be positive")
+	}
+
+	return r.create(ctx, user.AuthID(), sessionVersion(user), r.now().Add(ttl))
+}
+
+// Redeem verifies raw in constant time, consumes the token atomically
+// (single use) and returns its user id. Malformed, unknown, wrong, expired,
+// already used or session-version-bound tokens return [ErrInvalidToken]; any
+// other error is a failing store.
+//
+// Users implementing [SessionVersioner] must be redeemed with
+// [RememberStore.RedeemWithVersion] so the current session version is checked
+// before acceptance: a token issued at version > 0 fails closed here, and one
+// issued at version 0 would otherwise ignore later bumps.
+func (r *RememberStore) Redeem(ctx context.Context, raw string) (string, error) {
+	return r.RedeemWithVersion(ctx, raw, nil)
+}
+
+// RedeemWithVersion verifies raw against the user's current session version
+// (see [SessionVersioner]), consumes the token atomically (single use) and
+// returns its user id.
+//
+// When version is non-nil it is called with the token's user id before the
+// token is consumed. Returning [ErrUserNotFound] (or orm.ErrNotFound or
+// sql.ErrNoRows) consumes the token and returns [ErrInvalidToken]; any other
+// error from version leaves the token intact and is returned so a user-store
+// outage does not burn the token. When version is nil, version 0 is checked.
+//
+// Malformed, unknown, wrong, expired, replayed or mismatched-version tokens
+// return [ErrInvalidToken]; any other error is from the store or version
+// lookup.
+func (r *RememberStore) RedeemWithVersion(
+	ctx context.Context,
+	raw string,
+	version func(ctx context.Context, userID string) (int64, error),
+) (string, error) {
+	tok, err := r.lookup(ctx, raw)
+	if err != nil {
+		return "", err
+	}
+
+	var (
+		ver        int64
+		userAbsent bool
+	)
+
+	if version != nil {
+		v, verr := version(ctx, tok.userID)
+
+		switch {
+		case verr == nil:
+			ver = v
+		case isNotFound(verr):
+			userAbsent = true
+		default:
+			return "", verr
+		}
+	}
+
+	// Single use, valid or not: a rejected token is deleted too.
+	claimed, err := r.claim(ctx, tok.id)
+	if err != nil {
+		return "", err
+	}
+
+	if !claimed || userAbsent || !tok.matches(ver) {
+		return "", ErrInvalidToken
+	}
+
+	return tok.userID, nil
+}
+
+// Revoke deletes the single remember-me token named by raw ("<id>.<secret>")
+// without touching the user's other tokens. Call it on sign-out; a malformed,
+// missing or already-revoked token is a no-op.
+func (r *RememberStore) Revoke(ctx context.Context, raw string) error {
+	id, secret, ok := strings.Cut(raw, ".")
+	if !ok || id == "" || secret == "" {
+		return nil
+	}
+
+	_, err := r.ex.ExecContext(ctx, r.q("DELETE FROM {table} WHERE id = ?"), id)
+
+	return err
+}
+
+// RevokeAll deletes every remember-me token belonging to userID (password
+// reset, account compromise). An empty userID is a no-op.
+func (r *RememberStore) RevokeAll(ctx context.Context, userID string) error {
+	if userID == "" {
+		return nil
+	}
+
+	_, err := r.ex.ExecContext(ctx, r.q("DELETE FROM {table} WHERE user_id = ?"), userID)
+
+	return err
 }
 
 func (r *RememberStore) q(sqlText string) string {

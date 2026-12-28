@@ -1,12 +1,17 @@
 package auth_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"time"
 
 	"github.com/AlexGalhardo/vukem/auth"
+	"github.com/AlexGalhardo/vukem/database"
 	"github.com/AlexGalhardo/vukem/router"
+	"github.com/AlexGalhardo/vukem/schema"
 	"github.com/AlexGalhardo/vukem/web"
 )
 
@@ -55,4 +60,37 @@ func ExampleRequired() {
 	// Output:
 	// 401
 	// 200 hello 42
+}
+
+func ExampleRememberStore() {
+	ctx := context.Background()
+
+	db, err := database.Open(ctx, "sqlite::memory:")
+	if err != nil {
+		panic(err)
+	}
+	defer db.Close()
+
+	_ = schema.New(ctx, db).Create("remember_tokens", func(t *schema.Table) {
+		t.String("id").Unique()
+		t.String("user_id")
+		t.String("hash")
+		t.Timestamp("expires_at")
+	})
+
+	store := auth.NewRememberStore(db)
+
+	raw, err := store.Issue(ctx, exUser{ID: "42"}, 30*24*time.Hour)
+	if err != nil {
+		panic(err)
+	}
+
+	userID, err := store.Redeem(ctx, raw)
+	fmt.Println(userID, err)
+
+	_, replayErr := store.Redeem(ctx, raw)
+	fmt.Println(errors.Is(replayErr, auth.ErrInvalidToken))
+	// Output:
+	// 42 <nil>
+	// true
 }
