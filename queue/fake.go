@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"sync"
+	"time"
+
+	"github.com/AlexGalhardo/vukem/database"
 )
 
 // Fake records dispatched jobs for tests; it stores them like Memory, so
@@ -35,6 +38,15 @@ func (f *Fake) Push(ctx context.Context, m *Message) error {
 	f.mu.Unlock()
 
 	return nil
+}
+
+// PushDebounced implements Debouncer and records every dispatch, including
+// those that replaced a waiting job.
+func (f *Fake) PushDebounced(ctx context.Context, ex database.Executor, m *Message, maxWait time.Duration) error {
+	err := f.Memory.PushDebounced(ctx, ex, m, maxWait)
+	f.record([]*Message{m}, err)
+
+	return err
 }
 
 // AckAndPush implements Chainer and records the jobs that follow.

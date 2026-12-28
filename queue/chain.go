@@ -217,7 +217,7 @@ func (q *Queue) prepare(ctx context.Context, c JobChain, opts []Option) (*chaine
 			return nil, handler{}, err
 		}
 
-		if strings.HasPrefix(m.ID, "u:") {
+		if strings.HasPrefix(m.ID, "u:") || debounced(m) {
 			return nil, handler{}, fmt.Errorf("%w: %s", ErrChainOption, m.Kind)
 		}
 

@@ -209,3 +209,4 @@ Exported identifiers added after the inventory above, each additive under the [s
 | `queue` | `Propagator.Scope`, `ErrValuesLost`; `WithoutOverlapping` takes `func(ctx, J) string` | Tenant isolation of unique jobs; a job never runs without its values |
 | `cache` | `Flexible`, `FlexibleOption`, `RefreshTimeout`, `DefaultRefreshTimeout`, `Cache.SetLogger`, `Cache.Shutdown` | Stale while revalidate, with its background refreshes drained at shutdown |
 | `queue` | `Chain`, `JobChain`, `Queue.DispatchChain`, `Queue.DispatchChainTx`, `Chainer`, `Failure`, `FailureFrom`, `ErrChainUnsupported`, `ErrEmptyChain`, `ErrChainOption` | Jobs that run one after another |
+| `queue` | `Debounce`, `Debouncer`, `ErrDebounceUnsupported`, `ErrDebounceOption` | One run for a burst of dispatches |

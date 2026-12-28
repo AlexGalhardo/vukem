@@ -360,6 +360,29 @@ The database driver stores them in the `meta` column of the jobs tables:
 
 **Unique jobs per tenant.** Set `Scope: true` on a value that separates jobs, such as a tenant. `queue.Unique("report")` is then one job per tenant. Leave it `false` for a request id, which would make every dispatch unique.
 
+## Debounced jobs
+
+Ten saves of one document in a minute do not need ten reindex jobs. `queue.Debounce` keeps **one** waiting job per key and runs it once the dispatches stop.
+
+```go title="app/controllers/document_controller.go"
+err = q.Dispatch(ctx, jobs.Reindex{ID: id},
+	queue.Debounce(strconv.FormatInt(id, 10),
+		30*time.Second, // quiet time
+		5*time.Minute,  // maximum wait
+	),
+)
+```
+
+- Each dispatch with the same kind and key replaces the payload with the newer one and pushes the job 30 seconds ahead.
+- The maximum wait counts from the first dispatch of the waiting job, so a constant stream still runs. `0` means ten times the quiet time.
+- A job that is running is not touched. The next dispatch stores a new one.
+- A job waiting for a retry is replaced and starts over.
+- With a [scoping propagator](#carrying-the-tenant-and-the-request-id), each tenant has its own job.
+
+`Debounce` replaces `queue.Delay`. It cannot be combined with `queue.Unique` or a chain.
+
+`memory`, `database` and `queue.Fake` support it. `sync` cannot wait and returns `queue.ErrInlineDelay`. Redis returns `queue.ErrDebounceUnsupported`.
+
 ## Jobs and transactions
 
 A job dispatched in the middle of a transaction can run **before** the transaction commits (the worker does not see the order yet), or **after a rollback** (it invoices an order that does not exist). `DispatchTx` fixes both:

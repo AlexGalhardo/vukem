@@ -318,16 +318,12 @@ func (d *Database) PushTx(ctx context.Context, ex database.Executor, m *Message)
 	// caller. Only the id clash is ignored: MySQL's INSERT IGNORE would also turn a truncated queue name or a NOT NULL
 	// violation into a warning and lose the job, so it uses a no-op ON DUPLICATE KEY UPDATE (0 rows affected).
 	if unique {
-		if database.MustCapabilities(ex.Dialect()).Family == "mysql" {
-			stmt += ` ON DUPLICATE KEY UPDATE id = id`
-		} else {
-			stmt += ` ON CONFLICT (id) DO NOTHING`
-		}
+		stmt = ignoreIDClash(ex.Dialect(), stmt)
 	}
 
 	res, err := ex.ExecContext(ctx, d.q(ex.Dialect(), stmt), args...)
 	if err != nil && len(m.Meta) > 0 && unknownColumn(err) {
-		return fmt.Errorf("%w: %w", ErrNoMetaColumn, err)
+		return errNoMeta(err)
 	}
 
 	if err != nil || !unique {
@@ -340,6 +336,19 @@ func (d *Database) PushTx(ctx context.Context, ex database.Executor, m *Message)
 
 	return nil
 }
+
+// ignoreIDClash makes an INSERT do nothing, with 0 rows affected, when the
+// id is taken. Only that clash is ignored: MySQL's INSERT IGNORE would also
+// turn a truncated queue name or a NOT NULL violation into a warning.
+func ignoreIDClash(dl database.Dialect, stmt string) string {
+	if database.MustCapabilities(dl).Family == "mysql" {
+		return stmt + ` ON DUPLICATE KEY UPDATE id = id`
+	}
+
+	return stmt + ` ON CONFLICT (id) DO NOTHING`
+}
+
+func errNoMeta(err error) error { return fmt.Errorf("%w: %w", ErrNoMetaColumn, err) }
 
 // Pop implements Driver.
 func (d *Database) Pop(ctx context.Context, queues []string) (*Message, error) {
@@ -696,7 +705,7 @@ func (d *Database) Retry(ctx context.Context, ids ...string) (int, error) {
 		// and rolls the batch back; the operator reruns Retry. Upgrade if that shows up in practice.
 		res, err := tx.ExecContext(ctx, d.q(tx.Dialect(), `INSERT INTO {j} (`+jobColumns+carry.columns+`, seq)
 			SELECT id, queue, kind, payload, 0, max_retries, timeout_ms, ?, created_at, last_error`+carry.columns+
-			`, ? FROM {f}`+cond+` NOT `+carry.keep+` AND id NOT IN (SELECT id FROM {j} WHERE id LIKE 'u:%')`),
+			`, ? FROM {f}`+cond+` NOT `+carry.keep+` AND id NOT IN (SELECT id FROM {j} WHERE id LIKE 'u:%' OR id LIKE 'd:%')`),
 			append([]any{now, d.nextSeq()}, args...)...)
 		if err != nil {
 			return err

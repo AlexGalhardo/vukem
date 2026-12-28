@@ -134,3 +134,19 @@ func ExampleQueue_DispatchChain() {
 	// invoice 1
 	// invoice 2
 }
+
+// A burst of dispatches with one key runs once, with the newest payload.
+func ExampleDebounce() {
+	ctx := context.Background()
+	d := queue.NewMemory()
+
+	q := queue.New(d, slog.New(slog.DiscardHandler))
+	_ = q.Register(queue.Handle(func(context.Context, SendInvoice) error { return nil }))
+
+	for id := range int64(3) {
+		_ = q.Dispatch(ctx, SendInvoice{OrderID: id}, queue.Debounce("invoices", 30*time.Second, 5*time.Minute))
+	}
+
+	fmt.Println(d.Pending())
+	// Output: 1
+}

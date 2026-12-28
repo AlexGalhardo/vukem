@@ -129,6 +129,7 @@ type options struct {
 
 	progress   func(ctx context.Context, p JobProgress)
 	middleware []Middleware
+	debounce   *debounce
 }
 
 // Option configures a handler (defaults) or a single dispatch.
@@ -175,11 +176,12 @@ var ErrUniqueUnsupported = errors.New("queue: this driver does not support Uniqu
 // as success for jobs sent with Unique and returns it for any other id clash.
 var ErrDuplicate = errors.New("queue: a message with this id is already stored")
 
-// uniqueID is the stable message id of a unique job; the driver's primary key then enforces the uniqueness.
-func uniqueID(kind, key string) string {
+// uniqueID is the stable message id of a unique or debounced job; the driver's primary key then enforces that there
+// is one of them.
+func uniqueID(prefix, kind, key string) string {
 	sum := sha256.Sum256([]byte(kind + "\x00" + key))
 
-	return "u:" + hex.EncodeToString(sum[:16])
+	return prefix + hex.EncodeToString(sum[:16])
 }
 
 // Exponential backs off base, 2·base, 4·base... capped at one hour.
@@ -249,6 +251,8 @@ func (r Registration) Kind() string { return r.kind }
 type handler struct {
 	run  func(ctx context.Context, payload json.RawMessage) error
 	opts options
+	// maxWait is that of the Debounce dispatch being built.
+	maxWait time.Duration
 }
 
 // Queue dispatches jobs to a driver and runs them in workers.
@@ -392,6 +396,12 @@ func (q *Queue) check(m *Message) error {
 		}
 	}
 
+	if debounced(m) && !q.inline() {
+		if _, ok := q.driver.(Debouncer); !ok {
+			return fmt.Errorf("%w: %s", ErrDebounceUnsupported, m.Kind)
+		}
+	}
+
 	return nil
 }
 
@@ -404,7 +414,13 @@ func (q *Queue) send(ctx context.Context, m *Message, h handler) error {
 		return q.runInline(ctx, h, m, &attemptState{})
 	}
 
-	err := q.driver.Push(ctx, m)
+	var err error
+	if debounced(m) {
+		err = q.pushDebounced(ctx, nil, m, h.maxWait)
+	} else {
+		err = q.driver.Push(ctx, m)
+	}
+
 	if err == nil {
 		q.observe(ctx, m, JobDispatched, 0, nil, false)
 	}
@@ -470,7 +486,12 @@ func (q *Queue) DispatchKindTx(ctx context.Context, ex database.Executor, kind s
 			return err
 		}
 
-		err = tp.PushTx(ctx, ex, m)
+		if debounced(m) {
+			err = q.pushDebounced(ctx, ex, m, h.maxWait)
+		} else {
+			err = tp.PushTx(ctx, ex, m)
+		}
+
 		if err == nil {
 			q.observe(ctx, m, JobDispatched, 0, nil, false)
 		}
@@ -531,20 +552,24 @@ func (q *Queue) message(ctx context.Context, kind string, j any, opts []Option) 
 
 	m.Meta = meta
 
-	// A unique job keeps one id per key, so it is marked only when the
-	// scope, which is part of the id, has values: a request id that is
-	// there for some dispatches and not others must not split the key.
-	unique := strings.HasPrefix(m.ID, "u:")
-	if unique && len(scope) > 0 {
+	// A unique or debounced job keeps one id per key, so it is marked only
+	// when the scope, which is part of the id, has values: a request id that
+	// is there for some dispatches and not others must not split the key.
+	keyed := strings.HasPrefix(m.ID, "u:") || debounced(m)
+	if keyed && len(scope) > 0 {
 		o := h.opts
 		for _, opt := range opts {
 			opt(&o)
 		}
 
-		m.ID = scopedID(kind, o.unique, scope)
+		if debounced(m) {
+			m.ID = scopedID(debouncePrefix, kind, o.debounce.key, scope)
+		} else {
+			m.ID = scopedID("u:", kind, o.unique, scope)
+		}
 	}
 
-	if len(meta) > 0 && (!unique || len(scope) > 0) {
+	if len(meta) > 0 && (!keyed || len(scope) > 0) {
 		m.ID = markValues(m.ID)
 	}
 
@@ -572,14 +597,22 @@ func (q *Queue) build(kind string, j any, opts []Option) (*Message, handler, err
 
 	now := q.clock().UTC()
 
-	id := newID()
+	id, delay := newID(), o.delay
 	if o.unique != "" {
-		id = uniqueID(kind, o.unique)
+		id = uniqueID("u:", kind, o.unique)
+	}
+
+	if d := o.debounce; d != nil {
+		if d.delay <= 0 || o.unique != "" {
+			return nil, handler{}, fmt.Errorf("%w: %s", ErrDebounceOption, kind)
+		}
+
+		id, delay, h.maxWait = uniqueID(debouncePrefix, kind, d.key), d.delay, d.wait()
 	}
 
 	return &Message{
 		ID: id, Kind: kind, Queue: o.queue, Payload: payload, MaxRetries: o.retries,
-		Timeout: o.timeout, AvailableAt: now.Add(o.delay), CreatedAt: now,
+		Timeout: o.timeout, AvailableAt: now.Add(delay), CreatedAt: now,
 	}, h, nil
 }
 

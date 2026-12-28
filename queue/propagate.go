@@ -138,9 +138,9 @@ func markValues(id string) string {
 // valuesLost reports a job that should have values and has none.
 func valuesLost(m *Message) bool { return len(m.Meta) == 0 && strings.HasSuffix(m.ID, valuesSuffix) }
 
-// scopedID is the id of a unique job dispatched inside a scope. Every part is length-prefixed, so no two sets of
-// parts encode alike, and the "s:" keeps it apart from the ids of unscoped jobs.
-func scopedID(kind, key string, scope []string) string {
+// scopedID is the id of a unique or debounced job dispatched inside a scope. Every part is length-prefixed, so no
+// two sets of parts encode alike, and the "s:" keeps it apart from the ids of unscoped jobs.
+func scopedID(prefix, kind, key string, scope []string) string {
 	var b []byte
 
 	for _, part := range append([]string{kind, key}, scope...) {
@@ -150,7 +150,7 @@ func scopedID(kind, key string, scope []string) string {
 
 	sum := sha256.Sum256(b)
 
-	return "u:s:" + hex.EncodeToString(sum[:16])
+	return prefix + "s:" + hex.EncodeToString(sum[:16])
 }
 
 // injectMeta puts the values of meta into ctx. A key without a propagator here is ignored.
