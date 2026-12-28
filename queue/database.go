@@ -342,19 +342,30 @@ func (d *Database) PushTx(ctx context.Context, ex database.Executor, m *Message)
 	}
 
 	// A unique job has a stable id: the primary key refuses a second copy and the clash is not an error to the
-	// caller. Only the id clash is ignored: MySQL's INSERT IGNORE would also turn a truncated queue name or a NOT NULL
-	// violation into a warning and lose the job, so it uses a no-op ON DUPLICATE KEY UPDATE (0 rows affected).
-	if unique {
-		stmt = ignoreIDClash(ex.Dialect(), stmt)
+	// caller. SQLite and PostgreSQL use ON CONFLICT DO NOTHING (0 rows affected, never aborting a PostgreSQL
+	// transaction). MySQL/MariaDB with clientFoundRows=true reports 1 row affected even for a no-op
+	// ON DUPLICATE KEY UPDATE, so it runs a plain INSERT and detects the primary-key clash via UniqueViolation
+	// without ignoring other errors (unlike INSERT IGNORE).
+	mysql := database.MustCapabilities(ex.Dialect()).Family == "mysql"
+	if unique && !mysql {
+		stmt += ` ON CONFLICT (id) DO NOTHING`
 	}
 
 	res, err := ex.ExecContext(ctx, d.q(ex.Dialect(), stmt), args...)
-	if err != nil && len(m.Meta) > 0 && unknownColumn(err) {
-		return errNoMeta(err)
+	if err != nil {
+		if unique && mysql && d.db.UniqueViolation(err) {
+			return ErrDuplicate
+		}
+
+		if len(m.Meta) > 0 && unknownColumn(err) {
+			return errNoMeta(err)
+		}
+
+		return err
 	}
 
-	if err != nil || !unique {
-		return err
+	if !unique {
+		return nil
 	}
 
 	if n, rerr := res.RowsAffected(); rerr == nil && n == 0 {
@@ -362,17 +373,6 @@ func (d *Database) PushTx(ctx context.Context, ex database.Executor, m *Message)
 	}
 
 	return nil
-}
-
-// ignoreIDClash makes an INSERT do nothing, with 0 rows affected, when the
-// id is taken. Only that clash is ignored: MySQL's INSERT IGNORE would also
-// turn a truncated queue name or a NOT NULL violation into a warning.
-func ignoreIDClash(dl database.Dialect, stmt string) string {
-	if database.MustCapabilities(dl).Family == "mysql" {
-		return stmt + ` ON DUPLICATE KEY UPDATE id = id`
-	}
-
-	return stmt + ` ON CONFLICT (id) DO NOTHING`
 }
 
 // storable is m, without its values when they are all Optional and the jobs table has no meta column. It asks
