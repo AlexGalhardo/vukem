@@ -8,6 +8,7 @@ import (
 
 	cws "github.com/coder/websocket"
 
+	"github.com/AlexGalhardo/vukem/broadcast"
 	"github.com/AlexGalhardo/vukem/drivers/websocket"
 	"github.com/AlexGalhardo/vukem/router"
 	"github.com/AlexGalhardo/vukem/web"
@@ -82,4 +83,26 @@ func ExampleHandle() {
 			return conn.WriteJSON(conn.Context(), map[string]string{"text": msg.Text})
 		}, websocket.AllowedOrigins("https://app.example.com"))
 	})
+}
+
+// NewPusher serves a broadcast.Server over the Pusher Channels protocol v7
+// alongside its channel authorization endpoint, for Laravel Echo and
+// pusher-js clients.
+func ExampleNewPusher() {
+	b := broadcast.New(broadcast.Config{})
+	defer b.Close()
+
+	_ = b.Public("posts")
+
+	p, err := websocket.NewPusher(b, websocket.PusherConfig{
+		Key:    "app-key",
+		Secret: []byte("0123456789abcdef0123456789abcdef"),
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	r := router.New(nil)
+	r.Get("/app/{key}", p.Handle)
+	r.Post("/broadcasting/auth", p.Auth)
 }

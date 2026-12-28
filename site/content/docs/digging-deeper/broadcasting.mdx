@@ -401,6 +401,73 @@ ws.onmessage = (e) => {
 
 The type names are exported as constants (`websocket.TypeSubscribe`, `TypeEvent`, `TypeError`…) with the `websocket.Request` and `websocket.Frame` structs, for Go clients.
 
+## Pusher protocol and Laravel Echo
+
+To connect [Laravel Echo](https://laravel.com/docs/broadcasting#client-side-installation), `pusher-js`, or Pusher mobile SDKs to the same `broadcast.Server`, use `websocket.NewPusher` from `drivers/websocket`. It serves the Pusher Channels protocol v7 alongside the HTTP channel authorization endpoint, while keeping `websocket.Broadcast` unchanged.
+
+```go title="routes/pusher.go"
+package routes
+
+import (
+	vukem "github.com/AlexGalhardo/vukem"
+	"github.com/AlexGalhardo/vukem/auth"
+	"github.com/AlexGalhardo/vukem/broadcast"
+	"github.com/AlexGalhardo/vukem/drivers/websocket"
+	"github.com/AlexGalhardo/vukem/router"
+)
+
+// Pusher mounts the Pusher protocol WebSocket and channel auth endpoints.
+func Pusher(
+	b *broadcast.Server,
+	secret []byte,
+	guard auth.Checker,
+) func(*router.Router, *vukem.App) error {
+	return func(r *router.Router, _ *vukem.App) error {
+		p, err := websocket.NewPusher(b, websocket.PusherConfig{
+			Key:    "vukem-app",
+			Secret: secret, // at least 32 bytes, e.g. app.DeriveKey("pusher")
+		})
+		if err != nil {
+			return err
+		}
+
+		r.Get("/app/{key}", p.Handle).Use(auth.Optional(guard))
+		r.Post("/broadcasting/auth", p.Auth).Use(auth.Optional(guard))
+
+		return nil
+	}
+}
+```
+
+Connect with `pusher-js` or Laravel Echo pointed at your app host:
+
+```js title="resources/js/echo.js"
+import Echo from "laravel-echo";
+import Pusher from "pusher-js";
+
+window.Pusher = Pusher;
+
+export const echo = new Echo({
+  broadcaster: "pusher",
+  key: "vukem-app",
+  wsHost: window.location.hostname,
+  wsPort: Number(window.location.port || 80),
+  wssPort: Number(window.location.port || 443),
+  forceTLS: window.location.protocol === "https:",
+  enabledTransports: ["ws", "wss"],
+  authEndpoint: "/broadcasting/auth",
+});
+```
+
+What `websocket.NewPusher` enforces:
+
+- **Handshake & keepalive:** sends `pusher:connection_established` with a random `socket_id` and `activity_timeout` (default `120s`), and answers `pusher:ping` with `pusher:pong`. A route with `{key}` answers `404` before upgrading when the key does not match; unsupported `protocol` versions close with `4007`.
+- **Channel authorization:** `POST /broadcasting/auth` accepts form-encoded or JSON bodies (`socket_id`, `channel_name`), authorizes the channel through `broadcast.Server.Authorize` and signs `<key>:<hmac-sha256-hex>` over `socket_id:channel` (or `socket_id:channel:channel_data` for presence channels). Subscriptions verify that HMAC in constant time and reject wrong signatures, tampered `channel_data` or signatures minted for another `socket_id` with error `4009`.
+- **Client events:** disabled by default. Set `ClientEvents: true` in `PusherConfig` to let subscribed members of `private-*` and `presence-*` channels relay `client-*` events to other subscribers (never on public channels, never echoed back to the sender).
+- **Limits & origin:** applies the same `Origin` check and `ReadLimit` (32 KiB) as `websocket.Broadcast`, caps channels at `broadcast.Server.MaxChannels()`, and enforces a per-connection frame rate limit (`MaxMessagesPerSecond`, default `20`; `MaxBurst`, default `40`, answering `4301` when exceeded).
+
+Plain `net/http` muxes can mount `p.Handler()` and `p.AuthHandler()`.
+
 ## Your own WebSocket handler
 
 For a two-way feature that is not channel-shaped (a chat bot, a collaborative editor), write the handler yourself. `websocket.Handle` upgrades the request and gives you a `*websocket.Conn`:

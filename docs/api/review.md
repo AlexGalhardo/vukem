@@ -229,3 +229,4 @@ Exported identifiers added after the inventory above, each additive under the [s
 | `drivers/otel` | `Observer.ObserveCache`, `TracePropagator`, `WithCacheKeys`, `Config.CacheKeys`, `CacheOperationKey`, `CacheHitKey`, `CacheKeyKey`, `MetricCacheDuration`, `MetricCacheLookups` | Cache spans, hit ratio and jobs linked to their request |
 | `database` | `Capabilities.WindowFunctions` | The dialect has window functions; `LimitPer` fails without it |
 | `orm` | `HasOneThrough`, `HasManyThrough` (`Get`, `Loaded`, `IsZero`, `MarshalJSON`) | Relations through another model |
+| `drivers/websocket` | `Pusher`, `PusherConfig`, `PusherFrame`, `NewPusher`, `Pusher.Handle`, `Pusher.Handler`, `Pusher.Auth`, `Pusher.AuthHandler`, `Pusher.Sign`, `Pusher.Verify`, `PusherEvent*`, `DefaultPusherActivityTimeout`, `DefaultPusherRateLimit`, `MinPusherSecretLength` | Pusher Channels protocol v7 handler and HMAC auth endpoint for Laravel Echo and `pusher-js` |
