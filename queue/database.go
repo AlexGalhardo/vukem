@@ -538,10 +538,37 @@ func (d *Database) Release(ctx context.Context, m *Message) error {
 }
 
 // Fail implements Driver: the job moves to the failed table.
-func (d *Database) Fail(ctx context.Context, m *Message) error {
+func (d *Database) Fail(ctx context.Context, m *Message) error { return d.FailAndPush(ctx, m, nil) }
+
+// AckAndPush implements Chainer in one transaction.
+func (d *Database) AckAndPush(ctx context.Context, m *Message, next []*Message) error {
 	where, args := d.owns(m)
 
-	err := d.fail(ctx, m, where, args)
+	return d.db.Tx(ctx, func(tx *database.Tx) error {
+		// Delete first: if the reservation was lost, nothing is stored.
+		if err := settled(tx.ExecContext(ctx, d.q(tx.Dialect(), `DELETE FROM {j}`+where), args...)); err != nil {
+			return err
+		}
+
+		return d.pushAll(ctx, tx, next)
+	})
+}
+
+func (d *Database) pushAll(ctx context.Context, ex database.Executor, ms []*Message) error {
+	for _, m := range ms {
+		if err := d.PushTx(ctx, ex, m); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// FailAndPush implements Chainer in one transaction.
+func (d *Database) FailAndPush(ctx context.Context, m *Message, next []*Message) error {
+	where, args := d.owns(m)
+
+	err := d.fail(ctx, m, where, args, next)
 	if err != nil && len(m.Meta) > 0 && unknownColumn(err) {
 		// Only the failed table misses the column: keeping the job matters more than its values.
 		slog.WarnContext(ctx, "queue: the failed jobs table has no meta column; run the queue migration",
@@ -551,13 +578,13 @@ func (d *Database) Fail(ctx context.Context, m *Message) error {
 		// the failed jobs and Retry refuses it.
 		bare := *m
 		bare.ID, bare.Meta = markValues(m.ID), nil
-		err = d.fail(ctx, &bare, where, args)
+		err = d.fail(ctx, &bare, where, args, next)
 	}
 
 	return err
 }
 
-func (d *Database) fail(ctx context.Context, m *Message, where string, args []any) error {
+func (d *Database) fail(ctx context.Context, m *Message, where string, args []any, next []*Message) error {
 	return d.db.Tx(ctx, func(tx *database.Tx) error {
 		// Delete first: if the reservation was lost, nothing is copied.
 		if err := settled(tx.ExecContext(ctx, d.q(tx.Dialect(), `DELETE FROM {j}`+where), args...)); err != nil {
@@ -575,9 +602,11 @@ func (d *Database) fail(ctx context.Context, m *Message, where string, args []an
 			return err
 		}
 
-		_, err = tx.ExecContext(ctx, d.q(tx.Dialect(), stmt), args...)
+		if _, err = tx.ExecContext(ctx, d.q(tx.Dialect(), stmt), args...); err != nil {
+			return err
+		}
 
-		return err
+		return d.pushAll(ctx, tx, next)
 	})
 }
 

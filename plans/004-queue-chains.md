@@ -1,6 +1,6 @@
 # 004: Queue: job chains
 
-- **Status:** todo
+- **Status:** done
 - **Track:** Queue
 - **Effort:** M
 - **Depends on:** 001
@@ -27,3 +27,10 @@ err := q.DispatchChain(ctx, queue.Chain(Extract{ID: id}, Transcribe{ID: id}, Sum
 - A crash between two steps neither loses nor duplicates a step (database driver).
 - A retried step does not start the next one twice.
 - `queue:retry` of a failed step resumes the chain from that step.
+
+## Result
+
+- `queue.Chain(a, b, c)` returns a `JobChain`, with `.Catch(job)`. The optional driver interface is `queue.Chainer`.
+- The remaining steps travel in the payload under the kind `vukem.chain:<kind>`, not in a column: an old worker fails such a job and keeps everything, where with a column it would drop the rest. No migration.
+- Memory, database, sync (inline) and `queue.Fake` support chains; Redis refuses them.
+- `Unique` is refused. The database behaviour was executed on SQLite only.

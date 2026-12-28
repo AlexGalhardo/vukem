@@ -323,6 +323,10 @@ func (q *Queue) Register(regs ...Registration) error {
 			return errors.New("queue: job Kind() is empty")
 		}
 
+		if strings.HasPrefix(r.kind, chainPrefix) {
+			return fmt.Errorf("queue: job kind %q is reserved", r.kind)
+		}
+
 		if _, dup := q.handlers[r.kind]; dup {
 			return fmt.Errorf("%w: %q", ErrDuplicateKind, r.kind)
 		}
@@ -397,17 +401,7 @@ func (q *Queue) send(ctx context.Context, m *Message, h handler) error {
 	}
 
 	if q.inline() {
-		// An Inline driver runs the job once and hands the error to the
-		// caller, so its retry limit is 0: the single attempt is the last
-		// one, both for the handler and for the observers.
-		m.MaxRetries = 0
-		q.observe(ctx, m, JobDispatched, 0, nil, false)
-
-		start := time.Now()
-		err := q.attempt(ctx, h, m, Attempt{Number: 1, MaxRetries: m.MaxRetries}, &attemptState{})
-		q.observe(ctx, m, finished(err), time.Since(start), err, err != nil)
-
-		return err
+		return q.runInline(ctx, h, m, &attemptState{})
 	}
 
 	err := q.driver.Push(ctx, m)
@@ -416,6 +410,21 @@ func (q *Queue) send(ctx context.Context, m *Message, h handler) error {
 	}
 
 	return ignoreDuplicate(m, err)
+}
+
+// runInline runs m in the caller's goroutine, for an Inline driver.
+func (q *Queue) runInline(ctx context.Context, h handler, m *Message, state *attemptState) error {
+	// An Inline driver runs the job once and hands the error to the
+	// caller, so its retry limit is 0: the single attempt is the last
+	// one, both for the handler and for the observers.
+	m.MaxRetries = 0
+	q.observe(ctx, m, JobDispatched, 0, nil, false)
+
+	start := time.Now()
+	err := q.attempt(ctx, h, m, Attempt{Number: 1, MaxRetries: m.MaxRetries}, state)
+	q.observe(ctx, m, finished(err), time.Since(start), err, err != nil)
+
+	return err
 }
 
 // ignoreDuplicate turns the clash of a Unique job into success: the job already exists, which is what was asked.
@@ -469,22 +478,32 @@ func (q *Queue) DispatchKindTx(ctx context.Context, ex database.Executor, kind s
 		return ignoreDuplicate(m, err)
 	}
 
-	switch e := ex.(type) {
-	case *database.Tx:
+	if _, ok := ex.(*database.Tx); ok {
 		if err := q.check(m); err != nil {
 			return err
 		}
+	}
 
+	return q.afterCommit(ctx, ex, m, func(ctx context.Context) error { return q.send(ctx, m, h) })
+}
+
+// afterCommit runs send once the transaction of ex commits, or now when ex
+// is not one, for drivers that cannot enqueue inside a transaction.
+func (q *Queue) afterCommit(ctx context.Context, ex database.Executor, m *Message,
+	send func(context.Context) error,
+) error {
+	switch e := ex.(type) {
+	case *database.Tx:
 		e.AfterCommit(func(ctx context.Context) {
 			// The work is committed: a cancelled request must not drop its job.
-			if err := q.send(context.WithoutCancel(ctx), m, h); err != nil {
+			if err := send(context.WithoutCancel(ctx)); err != nil {
 				q.log.ErrorContext(ctx, "job dispatched after commit failed", "job", m.Kind, "id", m.ID, "err", err)
 			}
 		})
 
 		return nil
 	case *database.DB:
-		return q.send(ctx, m, h)
+		return send(ctx)
 	default:
 		return ErrNoTx
 	}
@@ -592,126 +611,6 @@ func interruptions(lastError string) int {
 	}
 
 	return v
-}
-
-// process runs m with runCtx and settles it with ctx, each driver call
-// bounded by settleTimeout (0 = no bound). interrupted reports whether the
-// worker cancelled runCtx at shutdown: a failure caused by that cancel
-// sends the job back without using an attempt, MaxFreeInterruptions times
-// in a row.
-func (q *Queue) process(runCtx, ctx context.Context, m *Message, interrupted func() bool,
-	settleTimeout time.Duration,
-) error {
-	settle := func(fn func(context.Context, *Message) error) error {
-		if settleTimeout <= 0 {
-			return fn(ctx, m)
-		}
-
-		sctx, cancel := context.WithTimeout(ctx, settleTimeout)
-		defer cancel()
-
-		return fn(sctx, m)
-	}
-
-	q.mu.RLock()
-	h, ok := q.handlers[m.Kind]
-	q.mu.RUnlock()
-
-	freeSoFar := interruptions(m.LastError)
-	m.Attempts++
-
-	var (
-		err   error
-		state attemptState
-	)
-
-	start := time.Now()
-
-	switch {
-	case !ok:
-		err = fmt.Errorf("%w: %q", ErrUnknownKind, m.Kind)
-		m.MaxRetries = 0
-	case valuesLost(m):
-		// Running it without its tenant could touch another one's data.
-		err = fmt.Errorf("%w: %w", ErrValuesLost, ErrPermanent)
-	default:
-		err = q.attempt(runCtx, h, m, Attempt{Number: m.Attempts, MaxRetries: m.MaxRetries}, &state)
-	}
-
-	took := time.Since(start)
-
-	if err == nil {
-		q.observe(ctx, m, JobProcessed, took, nil, false)
-		return settle(q.driver.Ack)
-	}
-
-	// ErrPermanent is the handler's own verdict that retrying cannot help:
-	// it overrides both the shutdown grace and the remaining retries.
-	permanent := errors.Is(err, ErrPermanent)
-	cancelled := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
-	free := !permanent && cancelled && interrupted != nil && interrupted() && freeSoFar < MaxFreeInterruptions
-	exhausted := m.Attempts > m.MaxRetries
-
-	// A job held back by a middleware did not run: its attempt is given back
-	// for up to MaxDeferral.
-	now := q.clock().UTC()
-	held := !permanent && state.held()
-	since := heldSince(m.LastError, now)
-	waiting := held && now.Sub(since) < MaxDeferral
-
-	// A free interruption is not the job's last attempt even when its
-	// number is already past the limit: the attempt is given back.
-	q.observe(ctx, m, JobFailed, took, err, permanent || (!free && !waiting && exhausted))
-
-	m.LastError = err.Error()
-	if held {
-		m.LastError = fmt.Sprintf("%s%s: %v", deferredPrefix, since.Format(time.RFC3339), err)
-	}
-
-	log := q.log.With("job", m.Kind, "id", m.ID, "attempt", m.Attempts, "err", err)
-
-	if free {
-		m.Attempts--
-		m.AvailableAt = q.clock().UTC()
-		m.LastError = fmt.Sprintf("%s%d/%d): %v", interruptedPrefix, freeSoFar+1, MaxFreeInterruptions, err)
-		log.WarnContext(ctx, "job interrupted by shutdown: released", "interruptions", freeSoFar+1)
-
-		return settle(q.driver.Release)
-	}
-
-	if waiting {
-		m.Attempts--
-		delay, _ := retryDelay(err)
-		m.AvailableAt = now.Add(delay)
-		log.InfoContext(ctx, "job held back", "at", m.AvailableAt)
-
-		return settle(q.driver.Release)
-	}
-
-	if permanent {
-		log.ErrorContext(ctx, "job failed permanently: not retried")
-		return settle(q.driver.Fail)
-	}
-
-	if exhausted {
-		log.ErrorContext(ctx, "job failed")
-		return settle(q.driver.Fail)
-	}
-
-	delay, asked := retryDelay(err)
-	if !asked {
-		backoff := defaults().backoff
-		if ok && h.opts.backoff != nil {
-			backoff = h.opts.backoff
-		}
-
-		delay = backoff(m.Attempts)
-	}
-
-	m.AvailableAt = q.clock().UTC().Add(delay)
-	log.WarnContext(ctx, "job will be retried", "at", m.AvailableAt)
-
-	return settle(q.driver.Release)
 }
 
 // attempt runs the handler and its middleware with the message timeout and

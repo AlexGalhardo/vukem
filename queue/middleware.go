@@ -54,7 +54,9 @@ type attemptState struct {
 	refused bool
 	// ran is set when the handler is called.
 	ran bool
-	log *slog.Logger
+	// failure is the step a Catch job answers for.
+	failure *Failure
+	log     *slog.Logger
 }
 
 // held reports whether the job was held back without its handler running.

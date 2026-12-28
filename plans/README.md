@@ -11,7 +11,7 @@ These 23 plans bring to Vukem what Laravel Go v0.7.0 does better, from a compari
 | [001](001-queue-retry-after.md) | Queue: `RetryAfter`, a delay chosen by the handler | Queue | S | none | done |
 | [002](002-queue-job-middleware.md) | Queue: job middleware | Queue | S | 001 | done |
 | [003](003-queue-context-propagation.md) | Queue: values that travel from the dispatcher to the job | Queue | M | none | done |
-| [004](004-queue-chains.md) | Queue: job chains | Queue | M | 001 | todo |
+| [004](004-queue-chains.md) | Queue: job chains | Queue | M | 001 | done |
 | [005](005-queue-debounce.md) | Queue: debounced jobs | Queue | S-M | none | todo |
 | [006](006-queue-batches.md) | Queue: job batches | Queue | M-L | 004 | todo |
 | [007](007-workflows.md) | Durable workflows (`contrib/workflow`) | Queue | L | 001, 004 | todo |

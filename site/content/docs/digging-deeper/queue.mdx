@@ -289,6 +289,42 @@ func LogDuration(ctx context.Context, next func(context.Context) error) error {
 
 A middleware that returns without calling `next` skips the handler. Returning `nil` then removes the job as done, and returning an error fails the attempt.
 
+## Job chains
+
+"Extract the audio, then transcribe it, then summarise it" is a **chain**: each step is queued only when the one before it succeeded.
+
+```go title="app/controllers/upload_controller.go"
+chain := queue.Chain(
+	jobs.Extract{ID: id},
+	jobs.Transcribe{ID: id},
+	jobs.Summarize{ID: id},
+).Catch(jobs.MarkFailed{ID: id})
+
+err = q.DispatchChain(ctx, chain, queue.OnQueue("media"))
+```
+
+- Every kind is checked at dispatch, so a typo does not stop the chain in the middle.
+- The next step is stored in the same transaction that removes the one before. A crash neither loses nor repeats a step, but a step may still run twice, like any job.
+- A retried step does not start the next one.
+- The options of `DispatchChain` apply to every step. `queue.Delay` holds back only the first, and `queue.Unique` is refused.
+- `DispatchChainTx` ties the chain to your transaction.
+
+**When a step fails for good**, the chain stops and the `Catch` job runs. Its handler reads what failed:
+
+```go title="app/jobs/mark_failed.go"
+failure, ok := queue.FailureFrom(ctx)
+if ok {
+	slog.WarnContext(ctx, "chain stopped",
+		"job", failure.Kind, "error", failure.Error)
+}
+```
+
+The steps that did not run stay with the failed job. `queue:retry` resumes the chain from there, and `queue:forget` drops them.
+
+`memory`, `database` and `queue.Fake` support chains. `sync` runs the whole chain inside `DispatchChain`. Redis returns `queue.ErrChainUnsupported`.
+
+In the jobs table, a chained job has the kind `vukem.chain:<kind>`. A worker of an older release does not know it and moves the job to the failed jobs with the rest of the chain, so nothing is lost during a rolling deploy.
+
 ## Carrying the tenant and the request id
 
 A job runs later, in a worker that knows nothing about the request that dispatched it. A **propagator** carries one value across: read from the context at dispatch, put back into the context of the job.

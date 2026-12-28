@@ -125,6 +125,37 @@ func (d *Memory) Fail(_ context.Context, m *Message) error {
 	return nil
 }
 
+// AckAndPush implements Chainer.
+func (d *Memory) AckAndPush(_ context.Context, m *Message, next []*Message) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	delete(d.reserved, m.ID)
+	d.add(next)
+
+	return nil
+}
+
+// FailAndPush implements Chainer.
+func (d *Memory) FailAndPush(_ context.Context, m *Message, next []*Message) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	delete(d.reserved, m.ID)
+	d.failed = append(d.failed, *m)
+	d.add(next)
+
+	return nil
+}
+
+// add stores copies of ms; d.mu is held.
+func (d *Memory) add(ms []*Message) {
+	for _, m := range ms {
+		cp := *m
+		d.ready = append(d.ready, &cp)
+	}
+}
+
 // Pending returns the number of waiting (including delayed) messages.
 func (d *Memory) Pending() int {
 	d.mu.Lock()

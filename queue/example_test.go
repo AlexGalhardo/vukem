@@ -116,3 +116,21 @@ func ExampleUse() {
 	_ = q.Dispatch(context.Background(), SendInvoice{OrderID: 1})
 	// Output: sending 1
 }
+
+// Each step is queued when the one before it succeeded; Catch runs when one
+// fails for good.
+func ExampleQueue_DispatchChain() {
+	ctx := context.Background()
+
+	q := queue.New(queue.NewMemory(), slog.New(slog.DiscardHandler))
+	_ = q.Register(queue.Handle(func(_ context.Context, j SendInvoice) error {
+		fmt.Println("invoice", j.OrderID)
+		return nil
+	}))
+
+	_ = q.DispatchChain(ctx, queue.Chain(SendInvoice{OrderID: 1}, SendInvoice{OrderID: 2}))
+	_ = q.Work(ctx, queue.WorkOptions{StopWhenEmpty: true})
+	// Output:
+	// invoice 1
+	// invoice 2
+}
