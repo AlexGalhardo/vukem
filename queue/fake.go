@@ -37,13 +37,50 @@ func (f *Fake) Push(ctx context.Context, m *Message) error {
 	return nil
 }
 
-// Messages returns every dispatched message in order.
+// AckAndPush implements Chainer and records the jobs that follow.
+func (f *Fake) AckAndPush(ctx context.Context, m *Message, next []*Message) error {
+	err := f.Memory.AckAndPush(ctx, m, next)
+	f.record(next, err)
+
+	return err
+}
+
+// FailAndPush implements Chainer and records the jobs that follow.
+func (f *Fake) FailAndPush(ctx context.Context, m *Message, next []*Message) error {
+	err := f.Memory.FailAndPush(ctx, m, next)
+	f.record(next, err)
+
+	return err
+}
+
+func (f *Fake) record(ms []*Message, err error) {
+	if err != nil {
+		return
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	for _, m := range ms {
+		f.sent = append(f.sent, *m)
+	}
+}
+
+// Messages returns every dispatched message in order. A step of a chain
+// shows its own kind and payload; the steps after it appear once a worker
+// queues them.
 func (f *Fake) Messages() []Message {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	out := make([]Message, len(f.sent))
 	copy(out, f.sent)
+
+	for i := range out {
+		if kind, payload, _, err := unwrapMessage(&out[i]); err == nil {
+			out[i].Kind, out[i].Payload = kind, payload
+		}
+	}
 
 	return out
 }
