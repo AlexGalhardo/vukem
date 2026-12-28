@@ -202,7 +202,7 @@ func New(db *database.DB, now func() time.Time) *Notifier {
 		now = time.Now
 	}
 
-	return &Notifier{db: db, ids: ulid.NewGenerator(), now: now}
+	return &Notifier{db: db.Primary(), ids: ulid.NewGenerator(), now: now}
 }
 
 // Send delivers n to userID through each channel in order and returns the

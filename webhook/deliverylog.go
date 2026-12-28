@@ -88,7 +88,7 @@ func NewSQLDeliveryLog(db *database.DB, table string) (*SQLDeliveryLog, error) {
 		return nil, err
 	}
 
-	return &SQLDeliveryLog{db: db, table: table}, nil
+	return &SQLDeliveryLog{db: db.Primary(), table: table}, nil
 }
 
 // q renders sqlText with the table name ({t}) and dialect placeholders.

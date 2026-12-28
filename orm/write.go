@@ -590,7 +590,7 @@ func staleOrMissing(ctx context.Context, ex database.Executor, m *meta, rv refle
 
 	var one int
 
-	err := ex.QueryRowContext(ctx, rebind(q, d), args...).Scan(&one)
+	err := ex.QueryRowContext(database.WithPrimary(ctx), rebind(q, d), args...).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}

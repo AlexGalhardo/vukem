@@ -46,7 +46,7 @@ func NewDatabaseStore(db *database.DB, now func() time.Time) *DatabaseStore {
 		now = time.Now
 	}
 
-	return &DatabaseStore{db: db, now: now}
+	return &DatabaseStore{db: db.Primary(), now: now}
 }
 
 func (s *DatabaseStore) q(sqlText string) string { return database.Rebind(s.db.Dialect(), sqlText) }

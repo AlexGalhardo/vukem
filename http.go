@@ -894,7 +894,22 @@ func (a *App) Handler() (http.Handler, error) {
 		return nil, ErrNotBooted
 	}
 
-	return a.Router.Handler()
+	h, err := a.Router.Handler()
+	if err != nil {
+		return nil, err
+	}
+
+	if cfg, cfgErr := configLoad[DatabaseConfig](a); cfgErr == nil && len(splitReadURLs(cfg.ReadURLs)) > 0 {
+		return stickyReadsMiddleware(h), nil
+	}
+
+	return h, nil
+}
+
+func stickyReadsMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(database.WithStickyReads(r.Context())))
+	})
 }
 
 // httpServer is the server httpRunner runs for h, with the app's limits.

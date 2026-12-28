@@ -79,9 +79,17 @@ type ORMProvider[U Authenticatable] struct {
 	PasswordColumn string
 }
 
+func primaryExecutor(ex database.Executor) database.Executor {
+	if db, ok := ex.(*database.DB); ok {
+		return db.Primary()
+	}
+
+	return ex
+}
+
 // NewORMProvider returns the default provider for model U.
 func NewORMProvider[U Authenticatable](ex database.Executor) *ORMProvider[U] {
-	return &ORMProvider[U]{ex: ex, PasswordColumn: "password"}
+	return &ORMProvider[U]{ex: primaryExecutor(ex), PasswordColumn: "password"}
 }
 
 // ByID implements UserProvider.

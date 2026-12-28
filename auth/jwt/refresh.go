@@ -34,6 +34,10 @@ type RefreshTokens struct {
 
 // NewRefreshTokens uses the refresh_tokens table (RefreshTokensMigration).
 func NewRefreshTokens(ex database.Executor) *RefreshTokens {
+	if db, ok := ex.(*database.DB); ok {
+		ex = db.Primary()
+	}
+
 	return &RefreshTokens{ex: ex, table: "refresh_tokens", TTL: 30 * 24 * time.Hour, Now: time.Now}
 }
 

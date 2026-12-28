@@ -110,6 +110,7 @@ Generated from the config structs by `task config:docs`; `task ci` fails when it
 | `DATABASE_URL` | `string` | `file:storage/database.sqlite` | URL says where the database is; the scheme picks the driver. | `DatabaseConfig.URL` |
 | `DB_MAX_IDLE` | `int` | `5` | MaxIdle is the number of idle connections kept ready. | `DatabaseConfig.MaxIdle` |
 | `DB_MAX_OPEN` | `int` | `10` | MaxOpen is the maximum number of open connections (on SQLite, the reader pool). | `DatabaseConfig.MaxOpen` |
+| `DB_READ_URLS` | `string` | — | ReadURLs lists comma-separated read replica URLs of the same dialect as DATABASE_URL; empty sends every read to DATABASE_URL. | `DatabaseConfig.ReadURLs` |
 | `DEVTOOLS` | `bool` | — | Devtools enables the /_vukem dashboard (refused in production). | `Config.Devtools` |
 | `DEVTOOLS_INSECURE_ALLOW_REMOTE` | `bool` | — | DevtoolsInsecureAllowRemote serves the dashboard to non-loopback clients (containers, remote VMs). | `Config.DevtoolsInsecureAllowRemote` |
 | `HOST` | `string` | `localhost` | Host is the listen address (0.0.0.0 listens on all IPv4 interfaces). | `Config.Host` |

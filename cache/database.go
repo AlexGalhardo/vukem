@@ -55,7 +55,7 @@ func NewDatabase(db *database.DB, table string) (*Database, error) {
 		return nil, err
 	}
 
-	return &Database{db: db, table: table, now: time.Now, pruneBatch: 1000}, nil
+	return &Database{db: db.Primary(), table: table, now: time.Now, pruneBatch: 1000}, nil
 }
 
 func (d *Database) mysql() bool { return database.MustCapabilities(d.db.Dialect()).Family == "mysql" }

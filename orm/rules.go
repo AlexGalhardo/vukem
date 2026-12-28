@@ -50,7 +50,7 @@ func Unique[T any](column string, value any) Rule {
 				q = q.Where(q.m.pk, "!=", r.ignore)
 			}
 
-			taken, err := q.Exists(ctx)
+			taken, err := q.Exists(database.WithPrimary(ctx))
 
 			return !taken, err
 		},
@@ -65,7 +65,7 @@ func Exists[T any](column string, value any) Rule {
 		key:   "validation.exists",
 		def:   func(f string) string { return "The selected " + f + " is invalid." },
 		check: func(ctx context.Context, ex database.Executor, _ Rule) (bool, error) {
-			return QueryOf[T](ex).Where(column, value).Exists(ctx)
+			return QueryOf[T](ex).Where(column, value).Exists(database.WithPrimary(ctx))
 		},
 	}
 }

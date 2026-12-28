@@ -46,6 +46,7 @@ The ORM is SQL-first and typed. These principles decide what gets added and what
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `DATABASE_URL` | `file:storage/database.sqlite` | Connection URL; its scheme picks the driver (`file:`/`sqlite:` built in, `postgres://`, `mysql://` and `mariadb://` from `WithDatabaseDrivers`) |
+| `DB_READ_URLS` | empty | Comma-separated read replica URLs of the same dialect as `DATABASE_URL`; empty sends every read to the primary |
 | `DB_MAX_OPEN` | `10` | Open connections (the reader pool on SQLite) |
 | `DB_MAX_IDLE` | `5` | Idle connections kept |
 
@@ -56,6 +57,15 @@ There is no `DB_CONNECTION` (the URL scheme decides) and no lifetime variable; p
 - Query observers (`database.QueryObserver`) see every statement run through a `DB` or its transactions (SQL, args, duration, error). `database.WithQueryObserver` can be passed several times and `db.AddQueryObserver` appends: all of them are notified in order. `db.SetQueryObserver` replaces them all. `vukem.WithQueryObservers(obs...)` adds observers to `app.DB()` next to devtools. Nil observers, typed nil pointers included, are ignored. A panicking observer is logged (observer type and panic value, never SQL or args) and skipped: the statement still returns its result or rows, and the observers after it still run.
 - A `database.Dialect` says how SQL is spelled; `database.Capabilities` (from `database.CapabilitiesOf(d)`, implemented by a dialect through `database.Capable`) says what it supports, and the core branches on that instead of on `Dialect.Name()`: `Family` (`sqlite`, `postgres` or `mysql`, the SQL grammar), `Returning`, `MaxParams`, `RowLocks`, `ILike`, `LimitForOffset`, `TransactionalDDL`, `AdvisoryLock`, `PartialIndexes`, `IndexMethods`, `AlterConstraints` and `WindowFunctions` (needed by `LimitPer`). `database.Open` rejects a driver whose dialect does not implement `Capable`, and the ORM fails closed on one. A SQLite-compatible engine plugs in as a `database.Driver` whose dialect reports `Family: "sqlite"`. `Driver.IsUniqueViolation` lets a driver say which of its errors are unique violations. `database.IsUnique(err)` answers the same without an executor (PostgreSQL, SQLite, MySQL, Turso), for apps that wrap `Executor`; `DB.UniqueViolation` asks the driver's hook first. Add a field to `Capabilities` and this list changes together.
 - Postgres and MySQL are available once the app passes `postgres.Driver()` / `mysql.Driver()` to `vukem.WithDatabaseDrivers` (or `database.WithDriver` to `database.Open`) — explicit, no `init()`.
+
+### Read replicas
+
+Set `DB_READ_URLS` to one or more comma-separated URLs of the same dialect as `DATABASE_URL`, or pass `database.WithReadReplicas(urls...)` to `database.Open` (drivers with custom `Open`/`Close` hooks are refused). When unset, routing and hot-path cost are unchanged.
+
+- **Routing:** Only single statements starting with `SELECT` (ignoring leading whitespace and comments) route to healthy replicas round-robin. Writes, transactions (`Tx`, `TxWith`), `QueryWriteContext`/`QueryRowWriteContext`, and any statement containing a row lock (`FOR UPDATE`, `FOR SHARE`, `LOCK IN SHARE MODE`), `RETURNING`, `INTO`, `nextval`/`setval`, a `*_LOCK(` call, `pg_notify`, or a `;` separating another statement stay on the primary.
+- **Sticky reads (read-after-write):** `database.WithStickyReads(ctx)` starts reading from replicas and pins subsequent reads on that context to the primary as soon as an `ExecContext`, a non-`SELECT` `QueryWriteContext`/`QueryRowWriteContext`, or a non-read-only transaction runs. `App.Handler()` wraps HTTP requests with `WithStickyReads` automatically when `DB_READ_URLS` is set, and queue workers wrap each job attempt in `WithStickyReads` (isolated per job). Outside an HTTP request or worker job, a read immediately after a write without `WithStickyReads` or `database.WithPrimary(ctx)` may observe replication lag.
+- **Primary views:** `database.WithPrimary(ctx)` forces reads on that context to the primary (`db:seed`, ORM `Unique`/`Exists` rules, version checks, `pivotIDs`, and `Reseal` use it). `(*database.DB).Primary()` returns a view without replicas that shares the original DB's pools and query observers and does not pin sticky contexts on writes; framework stores (cache, sessions, queue, flags, notify, webhook, schema/migrator, auth, oauth) use it so internal writes never pin user requests to the primary.
+- **Failover:** When a replica query fails (with a live context) and a ping to that replica also fails, the replica is marked unhealthy for 10 seconds and taken out of rotation. When no healthy replica remains, reads fall back to the primary and log a warning.
 
 ### PostgreSQL
 

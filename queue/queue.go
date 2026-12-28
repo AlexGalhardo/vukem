@@ -678,7 +678,7 @@ func (q *Queue) attempt(ctx context.Context, h handler, m *Message, a Attempt, s
 		timeout = h.opts.timeout
 	}
 
-	jobCtx, cancelJob := context.WithCancelCause(withAttempt(ctx, a))
+	jobCtx, cancelJob := context.WithCancelCause(database.WithStickyReads(withAttempt(ctx, a)))
 	defer cancelJob(nil)
 
 	defer q.track(m.ID, state.batchID, cancelJob)()

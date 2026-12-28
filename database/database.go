@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -128,15 +129,23 @@ type Config struct {
 // go to a single-connection writer pool and reads to a reader pool, which
 // avoids SQLITE_BUSY under concurrency.
 type DB struct {
-	dialect Dialect
-	writer  *sql.DB
-	reader  *sql.DB
-	log     *slog.Logger
-	enc     Encrypter
-	obs     QueryObserver
-	uniq    func(error) bool
+	dialect     Dialect
+	family      string
+	writer      *sql.DB
+	reader      *sql.DB
+	replicas    []*replica
+	nextReplica atomic.Uint64
+	log         *slog.Logger
+	enc         Encrypter
+	obs         QueryObserver
+	uniq        func(error) bool
 	// closeFn is Driver.Close, wrapped to run once.
 	closeFn func() error
+	// parent is set on Primary() views so they read observers from the
+	// original DB, do not pin sticky contexts, and treat Close as a no-op.
+	parent   *DB
+	now      func() time.Time
+	cooldown time.Duration
 }
 
 // Encrypter seals and opens column values for orm.Encrypted;
@@ -165,6 +174,14 @@ func Open(ctx context.Context, rawURL string, opts ...Option) (*DB, error) {
 		return nil, err
 	}
 
+	replicas, err := openReplicas(ctx, rawURL, o)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
+	db.family = familyOf(db.dialect)
+	db.replicas = replicas
 	db.enc = o.enc
 	db.obs = o.obs
 
@@ -188,10 +205,11 @@ func openURL(ctx context.Context, rawURL string, o openOptions) (*DB, error) {
 }
 
 type openOptions struct {
-	cfg     Config
-	drivers []Driver
-	enc     Encrypter
-	obs     QueryObserver
+	cfg      Config
+	drivers  []Driver
+	enc      Encrypter
+	obs      QueryObserver
+	replicas []string
 }
 
 // WithEncrypter makes orm.Encrypted columns readable and writable through
@@ -438,7 +456,46 @@ const driverCloseTimeout = 10 * time.Second
 
 // FromSQL wraps an existing *sql.DB (tests, sqlc interop).
 func FromSQL(conn *sql.DB, dialect Dialect) *DB {
-	return &DB{dialect: dialect, writer: conn, reader: conn, log: slog.Default()}
+	return &DB{
+		dialect: dialect,
+		family:  familyOf(dialect),
+		writer:  conn,
+		reader:  conn,
+		log:     slog.Default(),
+	}
+}
+
+func familyOf(d Dialect) string {
+	if caps, ok := CapabilitiesOf(d); ok {
+		return caps.Family
+	}
+
+	return ""
+}
+
+// Primary returns a view of db without read replicas: reads always go to the
+// primary, and writes through the view do not pin sticky-read contexts. The
+// view shares db's primary pools and query observers; closing it is a no-op
+// (close the original DB).
+func (db *DB) Primary() *DB {
+	if db == nil {
+		return nil
+	}
+
+	if db.parent != nil {
+		return db
+	}
+
+	return &DB{
+		dialect: db.dialect,
+		family:  db.family,
+		writer:  db.writer,
+		reader:  db.reader,
+		log:     db.log,
+		enc:     db.enc,
+		uniq:    db.uniq,
+		parent:  db,
+	}
 }
 
 // Dialect implements Executor.
@@ -513,43 +570,71 @@ func (db *DB) SQL() *sql.DB { return db.writer }
 
 // ExecContext runs a statement on the writer pool.
 func (db *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	if db.obs == nil {
+	db.markSticky(ctx)
+
+	obs := db.observer()
+	if obs == nil {
 		return db.writer.ExecContext(ctx, query, args...)
 	}
 
 	start := time.Now()
 	res, err := db.writer.ExecContext(ctx, query, args...)
-	notify(ctx, db.log, db.obs, Query{SQL: query, Args: args, Duration: time.Since(start), Err: err})
+	notify(ctx, db.log, obs, Query{SQL: query, Args: args, Duration: time.Since(start), Err: err})
 
 	return res, err
 }
 
-// QueryContext runs a query on the reader pool.
+// QueryContext runs a query on a read replica when configured and safe, else
+// on the primary reader pool.
 func (db *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	return observeRows(ctx, db.log, db.obs, db.reader.QueryContext, query, args)
+	if len(db.replicas) > 0 && !usePrimary(ctx) && isReplicaSafe(query, db.family) {
+		return db.queryReplica(ctx, query, args)
+	}
+
+	return observeRows(ctx, db.log, db.observer(), db.reader.QueryContext, query, args)
 }
 
-// QueryRowContext runs a single-row query on the reader pool, except for
-// statements with RETURNING, which write and go to the writer pool.
+// QueryRowContext runs a single-row query on a read replica when configured
+// and safe, else on the primary reader pool; statements with RETURNING go to
+// the writer pool.
 func (db *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if len(db.replicas) > 0 {
+		if !usePrimary(ctx) && isReplicaSafe(query, db.family) {
+			return db.queryRowReplica(ctx, query, args)
+		}
+
+		if !isReplicaSafe(query, db.family) && !startsWithSelect(query, db.family) {
+			db.markSticky(ctx)
+		}
+	}
+
 	pool := db.reader
 	if containsFold(query, "RETURNING") {
 		pool = db.writer
 	}
 
-	return observeRow(ctx, db.log, db.obs, pool.QueryRowContext, query, args)
+	return observeRow(ctx, db.log, db.observer(), pool.QueryRowContext, query, args)
 }
 
 // QueryWriteContext runs a multi-row statement that writes
-// (INSERT ... RETURNING) on the writer pool.
+// (INSERT ... RETURNING) or must read from the primary on the writer pool.
 func (db *DB) QueryWriteContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	return observeRows(ctx, db.log, db.obs, db.writer.QueryContext, query, args)
+	if db.parent == nil && len(db.replicas) > 0 && !isReplicaSafe(query, db.family) {
+		db.markSticky(ctx)
+	}
+
+	return observeRows(ctx, db.log, db.observer(), db.writer.QueryContext, query, args)
 }
 
 // QueryRowWriteContext runs a single-row statement that writes
-// (INSERT ... RETURNING) on the writer pool, whatever its text.
+// (INSERT ... RETURNING) or must read from the primary on the writer pool,
+// whatever its text.
 func (db *DB) QueryRowWriteContext(ctx context.Context, query string, args ...any) *sql.Row {
-	return observeRow(ctx, db.log, db.obs, db.writer.QueryRowContext, query, args)
+	if db.parent == nil && len(db.replicas) > 0 && !isReplicaSafe(query, db.family) {
+		db.markSticky(ctx)
+	}
+
+	return observeRow(ctx, db.log, db.observer(), db.writer.QueryRowContext, query, args)
 }
 
 // containsFold reports whether s contains word, ignoring ASCII case, without
@@ -576,10 +661,18 @@ func (db *DB) Ping(ctx context.Context) error {
 // Close closes the pools. Always close databases before deleting their
 // files (required on Windows).
 func (db *DB) Close() error {
+	if db.parent != nil {
+		return nil
+	}
+
 	var errs []error
 
 	if db.closeFn != nil {
 		errs = append(errs, db.closeFn())
+	}
+
+	if len(db.replicas) > 0 {
+		errs = append(errs, closeReplicas(db.replicas))
 	}
 
 	if db.reader != db.writer {
@@ -685,6 +778,10 @@ type TxOptions struct {
 
 // TxWith is Tx with options.
 func (db *DB) TxWith(ctx context.Context, opts TxOptions, fn func(tx *Tx) error) (err error) {
+	if !opts.ReadOnly {
+		db.markSticky(ctx)
+	}
+
 	pool := db.writer
 	if opts.ReadOnly && MustCapabilities(db.dialect).Family == "sqlite" {
 		pool = db.reader
@@ -707,7 +804,15 @@ func (db *DB) TxWith(ctx context.Context, opts TxOptions, fn func(tx *Tx) error)
 		defer func() { _, _ = db.writer.ExecContext(context.WithoutCancel(ctx), "PRAGMA query_only = 0") }()
 	}
 
-	tx := &Tx{tx: sqlTx, dialect: db.dialect, enc: db.enc, obs: db.obs, hooks: &txHooks{}, log: db.log, uniq: db.uniq}
+	tx := &Tx{
+		tx:      sqlTx,
+		dialect: db.dialect,
+		enc:     db.enc,
+		obs:     db.observer(),
+		hooks:   &txHooks{},
+		log:     db.log,
+		uniq:    db.uniq,
+	}
 
 	defer func() {
 		if p := recover(); p != nil {

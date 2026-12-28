@@ -30,7 +30,7 @@ These 23 plans bring to Vukem what Laravel Go v0.7.0 does better, from a compari
 | [020](020-orm-has-many-through.md) | ORM: has-many-through relations | Data | M | none | done |
 | [021](021-orm-limit-per-parent.md) | ORM: a limit per parent in eager loading | Data | M | none | done |
 | [022](022-orm-polymorphic.md) | ORM: polymorphic relations | Data | L | 020 | todo |
-| [023](023-database-read-replicas.md) | Database: read replicas | Data | L | none | todo |
+| [023](023-database-read-replicas.md) | Database: read replicas | Data | L | none | done |
 
 Effort: S is up to two days of a person's work, M up to a week, L several weeks.
 

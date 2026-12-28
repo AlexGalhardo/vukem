@@ -21,7 +21,13 @@ type SQLStore struct {
 }
 
 // NewSQLStore returns a Store over ex.
-func NewSQLStore(ex database.Executor) *SQLStore { return &SQLStore{ex: ex} }
+func NewSQLStore(ex database.Executor) *SQLStore {
+	if db, ok := ex.(*database.DB); ok {
+		ex = db.Primary()
+	}
+
+	return &SQLStore{ex: ex}
+}
 
 // WithTenant returns a SQLStore that also stores Grant.Tenant, in the column
 // TenantMigration adds. Without it a Grant with a Tenant is refused rather
