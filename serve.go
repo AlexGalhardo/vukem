@@ -60,6 +60,10 @@ func (a *App) Run(ctx context.Context) error {
 
 	for _, r := range runners {
 		running[r.name]++
+
+		if t, ok := r.runner.(*tickRunner); ok {
+			t.log = a.Log.With("runner", r.name)
+		}
 	}
 
 	for _, r := range runners {
@@ -106,7 +110,48 @@ func (a *App) Run(ctx context.Context) error {
 	runErr := firstErr
 	errMu.Unlock()
 
-	return errors.Join(runErr, a.Shutdown(shutCtx))
+	// Nothing else runs now but what AfterStop finishes, so it sees the last
+	// requests and the database is still open.
+	afterErr := a.afterStop(shutCtx, runners)
+
+	return errors.Join(runErr, afterErr, a.Shutdown(shutCtx))
+}
+
+// afterStop calls every AfterStopper runner and waits for them until ctx is
+// done.
+func (a *App) afterStop(ctx context.Context, runners []namedRunner) error {
+	var wg sync.WaitGroup
+
+	errs := make([]error, len(runners))
+
+	for i, r := range runners {
+		s, ok := r.runner.(AfterStopper)
+		if !ok {
+			continue
+		}
+
+		wg.Go(func() {
+			done := make(chan error, 1)
+			go func() { done <- s.AfterStop(ctx) }()
+
+			var err error
+
+			select {
+			case err = <-done:
+			case <-ctx.Done():
+				err = fmt.Errorf("still running: %w", ctx.Err())
+			}
+
+			if err != nil {
+				errs[i] = fmt.Errorf("vukem: runner %s: after stop: %w", r.name, err)
+				a.Log.ErrorContext(ctx, "runner failed after stopping", "runner", r.name, "err", err)
+			}
+		})
+	}
+
+	wg.Wait()
+
+	return errors.Join(errs...)
 }
 
 // runnerGrace lets runners that stop at SHUTDOWN_TIMEOUT themselves (the

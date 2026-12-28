@@ -363,6 +363,8 @@ vukem.WithRunner("heartbeat", vukem.RunnerFunc(
 ))
 ```
 
+For work on an interval, `vukem.Tick(every, fn)` returns a ready runner; see [ticks](/docs/digging-deeper/concurrency#repeating-work-with-ticks). A runner that has one last thing to do after **all** runners stopped implements `vukem.AfterStopper`.
+
 When one runner returns an error, the others are cancelled and `Run` returns the first error, wrapped as `vukem: runner heartbeat: …`. A runner that returns `context.Canceled`, or `nil`, is a clean exit.
 
 ### The HTTP server
@@ -416,7 +418,7 @@ app.OnShutdown(func(ctx context.Context) error {
 })
 ```
 
-Shutdown order: runners stop first, then `OnShutdown` hooks in reverse registration order, then providers' `Shutdown` in reverse provider order. The app's event bus is one of those hooks: it waits for running async listeners, and a listener dispatched once it is closed is dropped with a warning log instead of running against providers that are already shut down. All errors are joined into one. `Shutdown` is idempotent: a second call does nothing.
+Shutdown order: runners stop first, then the `AfterStop` method of `vukem.AfterStopper` runners (the last call of a tick), then `OnShutdown` hooks in reverse registration order, then providers' `Shutdown` in reverse provider order. The app's event bus is one of those hooks: it waits for running async listeners, and a listener dispatched once it is closed is dropped with a warning log instead of running against providers that are already shut down. All errors are joined into one. `Shutdown` is idempotent: a second call does nothing.
 
 <Callout type="warning" title="No graceful shutdown under vukem serve on Windows">
 Windows has no `SIGTERM`, so `vukem serve` kills the app process when it rebuilds or stops, and shutdown hooks do not run there. A production binary that receives `Ctrl+C` or `SIGTERM` shuts down gracefully.

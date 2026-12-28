@@ -1,6 +1,6 @@
 ---
 title: Concurrency
-description: Run work side by side with a limit, cancellation on the first error and panics returned as errors, with the task package.
+description: Run work side by side with the task package, and repeat work inside the process with ticks.
 ---
 
 A dashboard needs the users, the orders and the revenue. Three queries one after the other take the sum of their times; side by side they take the slowest one. The `task` package runs functions concurrently, waits for all of them and tells you what went wrong.
@@ -9,7 +9,8 @@ You will learn:
 
 - how to run a few different functions at once with `task.Run`;
 - how to process a list with a limit using `task.Map` and `task.Each`;
-- what happens on an error, a panic and a cancelled request.
+- what happens on an error, a panic and a cancelled request;
+- how to repeat work inside the process with `vukem.Tick`.
 
 ## The idea
 
@@ -113,6 +114,54 @@ if p, ok := errors.AsType[*task.PanicError](err); ok {
 
 The error message already carries the stack, so logging `err` is enough.
 
+## Repeating work with ticks
+
+Counting a view with one `UPDATE` for each request is slow on a busy page. You can add the counts in memory with [`cache.Buffer`](/docs/digging-deeper/cache) and write them every few seconds. `vukem.Tick` does the "every few seconds".
+
+```go title="bootstrap/flush.go"
+package bootstrap
+
+import (
+	"context"
+	"time"
+
+	vukem "github.com/AlexGalhardo/vukem"
+)
+
+// FlushViews writes the buffered view counts every ten seconds, and once
+// more when the app stops.
+func FlushViews(flush func(context.Context) error) vukem.Option {
+	return vukem.WithRunner("flush-views", vukem.Tick(10*time.Second, flush,
+		vukem.TickOnStop(),
+	))
+}
+```
+
+`Tick` returns a [runner](/docs/architecture/lifecycle), so `serve` starts and stops it with the app.
+
+- The first call comes one interval after the start.
+- The interval counts from the **end** of a call, so calls never overlap.
+- An error or a panic is logged as `tick failed` and the next call still happens.
+
+| Option | What it does |
+| --- | --- |
+| `vukem.TickOnStop()` | calls the function once more when the app stops |
+| `vukem.TickJitter(d)` | adds a random delay below `d` to each interval |
+
+### The last call at shutdown
+
+On `SIGINT` or `SIGTERM` the HTTP server finishes its running requests. Only after every runner stopped does the final call happen, so it sees what those requests counted. The database closes after it.
+
+The final call shares `SHUTDOWN_TIMEOUT` with the shutdown hooks. When it fails, `Run` returns the error.
+
+<Callout type="warning" title="Memory is not durable">
+A crash or a kill loses what was buffered since the last call. Keep in memory only what you can afford to lose, and use a [queue job](/docs/digging-deeper/queue) for the rest.
+</Callout>
+
+Ticks run in each process that serves. Three replicas mean three ticks, which is right for a local buffer. Work that only **one** server must do belongs to the [scheduler](/docs/digging-deeper/scheduler).
+
+Commands such as `queue:work` do not start ticks.
+
 ## What it is not for
 
 The caller waits for every function. For other shapes of work, use another tool:
@@ -130,7 +179,7 @@ A limit is a safety control. Never start one goroutine for each item of a list a
 
 `task` needs no fake: call your function and check the result. To test that a failure cancels the rest, return an error from one function and check `ctx.Err()` in another.
 
-[`testing/synctest`](https://pkg.go.dev/testing/synctest) runs such a test without real waits.
+[`testing/synctest`](https://pkg.go.dev/testing/synctest) runs such a test without real waits. It also tests a tick: run the runner inside the bubble and move the clock with `time.Sleep`.
 
 ## Next steps
 
