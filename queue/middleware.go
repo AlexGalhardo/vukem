@@ -22,7 +22,7 @@ type Middleware func(ctx context.Context, next func(context.Context) error) erro
 // middleware, and a panic in it is recovered like a panic in the handler.
 //
 //	queue.Handle(h.Transcribe, queue.Use(
-//		queue.WithoutOverlapping(app.Cache, func(j Transcribe) string { return j.FileID }, 0),
+//		queue.WithoutOverlapping(app.Cache, func(_ context.Context, j Transcribe) string { return j.FileID }, 0),
 //		queue.Throttle(limiter, "openai"),
 //	))
 func Use(mw ...Middleware) Option {
@@ -94,7 +94,7 @@ func hold(ctx context.Context, wait time.Duration, cause error) error {
 // provider's limit). A job over the limit goes back to the queue until the limiter says it may pass, with
 // [ErrThrottled]; because its handler did not run, it uses no attempt for up to [MaxDeferral]. A limiter that fails
 // is an error of the attempt, which is retried: the job never runs unchecked. With an Inline driver (Sync) the
-// error reaches the Dispatch caller.
+// error reaches the Dispatch caller. The key is one budget for every tenant, as a provider's limit is.
 func Throttle(l ratelimit.Limiter, key string) Middleware {
 	return func(ctx context.Context, next func(context.Context) error) error {
 		res, err := l.Allow(ctx, key)
@@ -117,8 +117,13 @@ func Throttle(l ratelimit.Limiter, key string) Middleware {
 // The lock is released when the job returns or panics. It expires one minute after the job's timeout, so a worker
 // that dies does not keep it; a handler that ignores ctx and runs past that loses the exclusion. The lock is as
 // strong as the store of c: with the memory store it covers one process, so workers in several processes need the
-// database or Redis store. Keys are shared by every handler using c: put the kind in the key to keep them apart.
-func WithoutOverlapping[J any](c *cache.Cache, key func(J) string, wait time.Duration) Middleware {
+// database or Redis store.
+//
+// The key is used as it is, for every handler and every tenant using c, because what it protects is often shared
+// (one external account). To lock per tenant, put the tenant in the key: ctx carries the propagated values.
+func WithoutOverlapping[J any](c *cache.Cache, key func(ctx context.Context, j J) string,
+	wait time.Duration,
+) Middleware {
 	if wait <= 0 {
 		wait = defaultOverlapWait
 	}
@@ -134,7 +139,7 @@ func WithoutOverlapping[J any](c *cache.Cache, key func(J) string, wait time.Dur
 			return fmt.Errorf("decode %s payload: %w", s.message.Kind, err)
 		}
 
-		name := key(j)
+		name := key(ctx, j)
 
 		ttl := time.Hour
 		if deadline, ok := ctx.Deadline(); ok {

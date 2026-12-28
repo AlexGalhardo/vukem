@@ -38,3 +38,4 @@ vukem.WithQueuePropagator(queue.Propagator{Key: "tenant", Extract: tenantFrom, I
 - A second migration (`queue.MetaMigrationID`) adds the column; `queue.Migrations` now returns two, so `schema/stores` lists one more migration.
 - The database driver now reads rows by column name (`RETURNING *`), so later optional columns need no probing.
 - Old workers in a rolling deploy run these jobs without the values, and a failure in an old worker copies the job to the failed table without them. The Redis driver loses them when an old worker releases the job.
+- Follow-up from the security review: the id of a job dispatched with values ends in `+v`; without them it fails with `queue.ErrValuesLost` and `Retry` refuses it. `Propagator.Scope` makes `Unique` per tenant. Batch ids and debounce keys follow the same rule (plans 005, 006).

@@ -2,10 +2,14 @@ package queue
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 )
 
 // Propagator carries one value of the dispatching context to the context of the job, such as a tenant or a request
@@ -20,6 +24,10 @@ type Propagator struct {
 	Extract func(ctx context.Context) (string, bool)
 	// Inject returns a context derived from ctx that holds value.
 	Inject func(ctx context.Context, value string) context.Context
+	// Scope says the value separates jobs of one kind from each other, as a tenant does: the key of [Unique] is then
+	// one key per value, so the job of one tenant never counts as a duplicate of another's. Leave it false for
+	// values that differ between dispatches of the same work, such as a request id, or Unique would stop matching.
+	Scope bool
 }
 
 // MaxMetaBytes bounds the keys and values the propagators add to one job.
@@ -67,11 +75,13 @@ func (q *Queue) propagatorList() []Propagator {
 	return q.propagators
 }
 
-// extractMeta returns the values of ctx the registered propagators carry.
-func (q *Queue) extractMeta(ctx context.Context) (map[string]string, error) {
+// extractMeta returns the values of ctx the registered propagators carry, and
+// the scope: the keys and values of those that scope uniqueness, by key.
+func (q *Queue) extractMeta(ctx context.Context) (map[string]string, []string, error) {
 	var (
-		meta map[string]string
-		size int
+		meta   map[string]string
+		scoped []string
+		size   int
 	)
 
 	for _, p := range q.propagatorList() {
@@ -86,14 +96,61 @@ func (q *Queue) extractMeta(ctx context.Context) (map[string]string, error) {
 
 		meta[p.Key] = v
 		size += len(p.Key) + len(v)
+
+		if p.Scope {
+			scoped = append(scoped, p.Key)
+		}
 	}
 
 	if size > MaxMetaBytes {
-		return nil, fmt.Errorf("%w: %d bytes over the keys %v", ErrMetaTooLarge, size,
+		return nil, nil, fmt.Errorf("%w: %d bytes over the keys %v", ErrMetaTooLarge, size,
 			slices.Sorted(maps.Keys(meta)))
 	}
 
-	return meta, nil
+	slices.Sort(scoped)
+
+	scope := make([]string, 0, 2*len(scoped))
+	for _, key := range scoped {
+		scope = append(scope, key, meta[key])
+	}
+
+	return meta, scope, nil
+}
+
+// valuesSuffix ends the id of a job that was dispatched with values. The id is the one field every release and every
+// driver keeps, so a job whose values were lost on the way (a table without the column, a worker of an older
+// release) is recognized and never runs without them.
+const valuesSuffix = "+v"
+
+// ErrValuesLost is the failure of a job that was dispatched with propagated values and no longer has them. It is
+// permanent: the job stays in the failed jobs and [Database.Retry] refuses it. Dispatch the work again instead.
+var ErrValuesLost = errors.New("queue: the job lost its propagated values")
+
+// markValues records in id that the job has values.
+func markValues(id string) string {
+	if strings.HasSuffix(id, valuesSuffix) {
+		return id
+	}
+
+	return id + valuesSuffix
+}
+
+// valuesLost reports a job that should have values and has none.
+func valuesLost(m *Message) bool { return len(m.Meta) == 0 && strings.HasSuffix(m.ID, valuesSuffix) }
+
+// scopedID is the id of a unique job dispatched inside a scope. Every part is length-prefixed, so no two sets of
+// parts encode alike, and the "s:" keeps it apart from the ids of unscoped jobs.
+func scopedID(kind, key string, scope []string) string {
+	var b []byte
+
+	for _, part := range append([]string{kind, key}, scope...) {
+		b = binary.AppendUvarint(b, uint64(len(part)))
+		b = append(b, part...)
+	}
+
+	sum := sha256.Sum256(b)
+
+	return "u:s:" + hex.EncodeToString(sum[:16])
 }
 
 // injectMeta puts the values of meta into ctx. A key without a propagator here is ignored.

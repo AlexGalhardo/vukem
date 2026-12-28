@@ -242,7 +242,9 @@ Some rules belong around a handler, not inside it: "call this provider at most 1
 queue.Handle(HandleTranscribe(app),
 	queue.Use(
 		queue.WithoutOverlapping(locks,
-			func(j Transcribe) string { return j.AccountID }, 0),
+			func(_ context.Context, j Transcribe) string {
+			return j.AccountID
+		}, 0),
 		queue.Throttle(limiter, "openai"),
 	),
 )
@@ -256,6 +258,8 @@ queue.Handle(HandleTranscribe(app),
 `queue.Throttle(limiter, key)` asks any `ratelimit.Limiter` before the job runs. Use `ratelimit.NewMemory` for one process and the Redis limiter or `ratelimit.Window` when several workers share the budget.
 
 `queue.WithoutOverlapping(cache, key, wait)` holds a lock in the cache while the job runs. `key` reads the job, so the lock can be per account or per file.
+
+The keys of both are **global**, not per tenant: a provider's rate limit is one budget. To lock per tenant, add the tenant to the lock key; the `ctx` of `key` holds the [propagated values](#carrying-the-tenant-and-the-request-id).
 
 - The lock is released when the handler returns or panics.
 - If the worker dies, the lock expires one minute after the job timeout.
@@ -299,6 +303,7 @@ vukem.WithQueuePropagator(queue.Propagator{
 	Inject: func(ctx context.Context, v string) context.Context {
 		return tenancy.With(ctx, tenancy.ID(v))
 	},
+	Scope: true,
 })
 ```
 
@@ -314,6 +319,10 @@ The database driver stores them in the `meta` column of the jobs tables:
 - A table without the column keeps running jobs that carry nothing.
 - A dispatch with a value fails with `queue.ErrNoMetaColumn`, so a job that needs a tenant is never queued without it.
 - While old and new releases run together, an old worker runs a job without its values.
+
+**A job never runs without its values.** A job dispatched with them has an id ending in `+v`. If the values are lost on the way, the job fails for good with `queue.ErrValuesLost`, and `queue:retry` leaves it in the failed jobs while it re-queues the others.
+
+**Unique jobs per tenant.** Set `Scope: true` on a value that separates jobs, such as a tenant. `queue.Unique("report")` is then one job per tenant. Leave it `false` for a request id, which would make every dispatch unique.
 
 ## Jobs and transactions
 
