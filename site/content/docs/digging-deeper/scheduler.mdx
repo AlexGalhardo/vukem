@@ -127,6 +127,7 @@ Every helper replaces the task's expression with a fixed one. A task without any
 
 | Method | Expression | Notes |
 | --- | --- | --- |
+| `EverySeconds(10)` | `every 10s` | divisors of 60 under 60: `1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30` |
 | `EveryMinute()` | `* * * * *` | the default |
 | `EveryFiveMinutes()` | `*/5 * * * *` | |
 | `Every(15 * time.Minute)` | `*/15 * * * *` | see the rules below |
@@ -143,6 +144,7 @@ Every helper replaces the task's expression with a fixed one. A task without any
 
 Rules the helpers enforce:
 
+- `EverySeconds(n)` runs at clock-aligned seconds (`0, n, 2n, ...` within every minute) for positive divisors of 60 under 60 (`1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30`). Any other value panics at boot. It works with `WithoutOverlapping()`, `OnOneServer()` and `Weekdays()`, and requires `serve` or `schedule:work` (not `schedule:run`).
 - `Every(d)` takes whole minutes that divide an hour (1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30 minutes) or whole hours that divide a day (1, 2, 3, 4, 6, 8, 12, 24 hours), aligned to the clock. `Every(7 * time.Minute)` panics with `schedule: Every(7m0s) must divide an hour or a day; use Cron`.
 - `DailyAt`, `WeeklyOn` and `MonthlyOn` panic on a malformed time: `schedule: bad time "8am", want HH:MM`.
 - `Weekdays()` changes only the weekday field of the **current** expression, so call it **after** the time helper. `DailyAt("08:00").Weekdays()` gives `0 8 * * 1-5`; `Weekdays().DailyAt("08:00")` gives `0 8 * * *`, because `DailyAt` replaces everything.
@@ -224,7 +226,7 @@ Every process that runs the scheduler fires every due task: each `serve` replica
 s.Job(jobs.ChargeSubscriptions{}).DailyAt("06:00").OnOneServer()
 ```
 
-`OnOneServer()` takes a lock named `schedule:one:<app>:<task name>:<minute>` (the minute in UTC, like `2026-10-18T06:00`) for each occurrence. The first scheduler to take it runs the task; the others log `scheduled task skipped: another server runs it`. The lock is never released: it expires after one hour, so the same occurrence can never run twice.
+`OnOneServer()` takes a lock named `schedule:one:<app>:<task name>:<minute>` (the minute in UTC, like `2026-10-18T06:00`) for each occurrence. Sub-minute tasks (`EverySeconds`) add the second (`2026-10-18T06:00:10`) and expire after five minutes, while minute-level keys keep their exact format and one-hour TTL. The first scheduler to take it runs the task; the others log `scheduled task skipped: another server runs it`. The lock is never released, so the same occurrence can never run twice.
 
 <Callout type="warning" title="OnOneServer fails closed">
 `OnOneServer()` needs a cache all servers share (`CACHE_STORE=database`, Redis, or a custom store that declares `cache.Sharer`). With the in-memory cache, `app.Schedule()` fails with `schedule.ErrLocksNotShared`, so `serve`, `schedule:work` and `schedule:run` refuse to start instead of running the task on every server.
@@ -262,9 +264,11 @@ It ticks at the start of every minute and stops the same way as `serve`.
 
 It exits with an error when a task failed (the errors are joined, each prefixed by its task name), so cron mail or your monitoring sees it. It passes its own `ctx`, cancelled on `SIGINT`/`SIGTERM`.
 
+If any task uses `EverySeconds`, `schedule:run` refuses to run with `schedule.ErrSubMinuteNeedsWork` instead of running the task silently once a minute. Use `schedule:work` (or `serve` with `SCHEDULE_IN_SERVE=true`) for sub-minute schedules.
+
 ### schedule:list
 
-`vukem schedule:list` prints each task, its expression and its next run (in the task's zone, RFC 3339). A task with no run in the next five years shows `never`. With no tasks it fails with `no scheduled tasks (declare them in routes/schedule.go)`.
+`vukem schedule:list` prints each task, its expression (or `every Ns` for sub-minute tasks) and its next run (in the task's zone, RFC 3339). A task with no run in the next five years shows `never`. With no tasks it fails with `no scheduled tasks (declare them in routes/schedule.go)`.
 
 ## Built-in tasks
 

@@ -39,3 +39,12 @@ func ExampleParseCron() {
 	fmt.Println(c.Next(from).Format(time.RFC1123))
 	// Output: Mon, 05 Jan 2026 09:30:00 UTC
 }
+
+func ExampleTask_EverySeconds() {
+	s := schedule.New(schedule.Options{})
+	t := s.Func("heartbeat", func(context.Context) error { return nil }).EverySeconds(15)
+
+	now := time.Date(2026, 1, 5, 8, 0, 5, 0, time.UTC)
+	fmt.Println(t.Expression(), "|", s.Next(t, now).Format(time.RFC3339))
+	// Output: every 15s | 2026-01-05T08:00:15Z
+}

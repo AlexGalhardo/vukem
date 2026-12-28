@@ -879,6 +879,17 @@ func scheduleCommands() []Command {
 					return err
 				}
 
+				var sub []string
+				for _, t := range s.Tasks() {
+					if t.Interval() > 0 {
+						sub = append(sub, t.Name())
+					}
+				}
+
+				if len(sub) > 0 {
+					return fmt.Errorf("%w: %s", schedule.ErrSubMinuteNeedsWork, strings.Join(sub, ", "))
+				}
+
 				return s.RunDue(ctx, app.now().Truncate(time.Minute))
 			},
 		},
