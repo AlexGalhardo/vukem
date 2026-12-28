@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/AlexGalhardo/vukem/database"
 )
 
 // Memory keeps messages in process: jobs are lost on restart. Use it for
@@ -49,6 +51,43 @@ func (d *Memory) Push(_ context.Context, m *Message) error {
 			slices.ContainsFunc(d.ready, func(r *Message) bool { return r.ID == m.ID }) {
 			return ErrDuplicate
 		}
+	}
+
+	cp := *m
+	d.ready = append(d.ready, &cp)
+
+	return nil
+}
+
+// PushDebounced implements Debouncer; ex is ignored.
+func (d *Memory) PushDebounced(_ context.Context, _ database.Executor, m *Message, maxWait time.Duration) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	ids := slotIDs(m.ID)
+
+	if i := slices.IndexFunc(d.ready, func(r *Message) bool { return slices.Contains(ids, r.ID) }); i >= 0 {
+		m.ID = d.ready[i].ID
+		cp := *m
+
+		// A job that has not started keeps its creation time, which bounds
+		// the pushing back; one waiting for a retry starts over.
+		if d.ready[i].Attempts == 0 {
+			cp.CreatedAt = d.ready[i].CreatedAt
+			if last := cp.CreatedAt.Add(maxWait); cp.AvailableAt.After(last) {
+				cp.AvailableAt = last
+			}
+		}
+
+		d.ready[i] = &cp
+
+		return nil
+	}
+
+	if i := slices.IndexFunc(ids, func(id string) bool { _, running := d.reserved[id]; return !running }); i >= 0 {
+		m.ID = ids[i]
+	} else {
+		m.ID = newID()
 	}
 
 	cp := *m
