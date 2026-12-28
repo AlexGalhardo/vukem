@@ -245,9 +245,9 @@ func loadLinked(
 //	})
 //
 // It needs OrderBy, and ties are broken by the primary key. It works only on
-// the query WithWhere passes to its function, for HasMany and ManyToMany
-// relations; anywhere else it is an error. The database needs window
-// functions (database.Capabilities.WindowFunctions).
+// the query WithWhere passes to its function, for HasMany, ManyToMany and
+// HasManyThrough relations; anywhere else it is an error. The database needs
+// window functions (database.Capabilities.WindowFunctions).
 func (q Query[T]) LimitPer(n int) Query[T] {
 	if !q.eager {
 		return q.fail(errors.New("orm: LimitPer works only inside WithWhere; use Limit for a whole query"))
@@ -267,7 +267,7 @@ func checkLimitPer(ex database.Executor, rel relation, orders, limit int) error 
 	switch {
 	case limit == 0:
 		return nil
-	case rel.kind != relHasMany && rel.kind != relManyToMany:
+	case !rel.countable():
 		return fmt.Errorf("orm: LimitPer needs a to-many relation, not %s", rel.name)
 	case orders == 0:
 		return fmt.Errorf("orm: LimitPer on %s needs OrderBy: without an order there is no first row", rel.name)

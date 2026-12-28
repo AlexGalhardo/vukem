@@ -28,6 +28,8 @@ const (
 	relHasOne
 	relHasMany
 	relManyToMany
+	relHasOneThrough
+	relHasManyThrough
 )
 
 // relationField is implemented by the relation field types; meta uses it
@@ -215,9 +217,13 @@ type relation struct {
 	kind    relKind
 	index   []int
 	related reflect.Type
-	fk      string // belongsTo: column on this model; hasOne/hasMany: column on related; m2m: pivot column for this model
-	rk      string // m2m: pivot column for the related model
-	pivot   string // m2m: pivot table
+	// fk: column on this model (belongsTo), on the related one (hasOne and
+	// hasMany), on the through one, or the pivot column for this model (m2m).
+	fk        string
+	rk        string       // m2m: pivot column for the related model
+	pivot     string       // m2m: pivot table
+	through   reflect.Type // through relations: the model in between
+	throughFK string       // through relations: column on related
 }
 
 var relationIface = reflect.TypeFor[relationField]()
@@ -241,11 +247,19 @@ func buildRelation(rt reflect.Type, f reflect.StructField) relation {
 		names := []string{owner, other}
 		sort.Strings(names)
 		r.pivot, r.fk, r.rk = strings.Join(names, "_"), owner+"_id", other+"_id"
+	case relHasOneThrough, relHasManyThrough:
+		r.throughKeys(rt, f.Type)
 	}
 
 	for opt := range strings.SplitSeq(f.Tag.Get("orm"), ",") {
 		k, v, _ := strings.Cut(strings.TrimSpace(opt), ":")
+		if k == "through_fk" != r.isThrough() && (k == "through_fk" || k == "rk" || k == "pivot") {
+			panic(fmt.Sprintf("orm: %s.%s: the orm tag option %q does not apply to this relation", rt, f.Name, k))
+		}
+
 		switch k {
+		case "through_fk":
+			r.throughFK = v
 		case "fk":
 			r.fk = v
 		case "rk":
@@ -258,7 +272,7 @@ func buildRelation(rt reflect.Type, f reflect.StructField) relation {
 		}
 	}
 
-	for _, ident := range []string{r.fk, r.rk, r.pivot} {
+	for _, ident := range []string{r.fk, r.rk, r.pivot, r.throughFK} {
 		if ident != "" && !identRe.MatchString(ident) {
 			panic(fmt.Sprintf("orm: %s.%s has invalid relation identifier %q", rt, f.Name, ident))
 		}
@@ -381,8 +395,8 @@ func (q Query[T]) WithWhere[R any](relation string, fn func(Query[R]) Query[R]) 
 	return q
 }
 
-// WithCount loads the number of related rows of HasMany and ManyToMany
-// relations into the int64 field tagged orm:"count:<Relation>": one query
+// WithCount loads the number of related rows of HasMany, ManyToMany and
+// HasManyThrough relations into the int64 field tagged orm:"count:<Relation>": one query
 // per relation, counting by parent key in batches.
 func (q Query[T]) WithCount(relations ...string) Query[T] {
 	for _, name := range relations {
@@ -391,10 +405,9 @@ func (q Query[T]) WithCount(relations ...string) Query[T] {
 			return q.fail(fmt.Errorf("orm: %s has no relation %q", q.m.typ.Name(), name))
 		}
 
-		if rel.kind != relHasMany && rel.kind != relManyToMany {
-			return q.fail(
-				fmt.Errorf("orm: WithCount supports HasMany and ManyToMany, not %q of %s", name, q.m.typ.Name()),
-			)
+		if !rel.countable() {
+			return q.fail(fmt.Errorf("orm: WithCount supports HasMany, ManyToMany and HasManyThrough, not %q of %s",
+				name, q.m.typ.Name()))
 		}
 
 		if _, ok := q.m.counts[name]; !ok {
@@ -508,6 +521,11 @@ func loadLevel(ctx context.Context, ex database.Executor, m *meta, elems []refle
 			err = loadKeyed(ctx, ex, elems, rel, rm, m.byColumn[m.pk], rel.fk, n.spec)
 		case relManyToMany:
 			err = loadPivot(ctx, ex, m, elems, rel, rm, n.spec)
+		case relHasOneThrough, relHasManyThrough:
+			tm := metaOfType(rel.through)
+			err = loadLinked(ctx, ex, elems, rel, rm, m.byColumn[m.pk], n.spec, func(keys int) eagerSource {
+				return throughSource(ex.Dialect(), rm, tm, rel, keys)
+			})
 		}
 
 		if err != nil {
@@ -603,9 +621,18 @@ func loadCounts(ctx context.Context, ex database.Executor, m *meta, elems []refl
 	return nil
 }
 
-// relationCountSQL counts the related rows of a HasMany or ManyToMany relation by
-// parent key; soft-deleted related rows are not counted.
+// relationCountSQL counts the related rows of a countable relation by parent
+// key; soft-deleted related rows are not counted.
 func relationCountSQL(d database.Dialect, rel relation, rm *meta, n int) string {
+	if rel.kind == relHasManyThrough {
+		q := "SELECT " + parentColumn + ", COUNT(*) FROM " + throughSource(d, rm, metaOfType(rel.through), rel, n).from
+		if rm.soft {
+			q += " WHERE " + d.Quote("deleted_at") + " IS NULL"
+		}
+
+		return q + " GROUP BY " + parentColumn
+	}
+
 	if rel.kind == relManyToMany {
 		q := "SELECT " + d.Quote(rel.pivot+"."+rel.fk) + ", COUNT(*) FROM " + d.Quote(rel.pivot) +
 			" INNER JOIN " + d.Quote(rm.table) + " ON " + d.Quote(rm.table+"."+rm.pk) + " = " +

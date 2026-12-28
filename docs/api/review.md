@@ -224,3 +224,4 @@ Exported identifiers added after the inventory above, each additive under the [s
 | `orm` | `Query.WhereJSON`, `Query.OrWhereJSON`, `Query.WhereJSONContains`, `Query.OrWhereJSONContains` | Filter on a value inside a JSON column, with the same meaning on every dialect |
 | `orm` | `Query.LimitPer` | A limit per parent in eager loading |
 | `database` | `Capabilities.WindowFunctions` | The dialect has window functions; `LimitPer` fails without it |
+| `orm` | `HasOneThrough`, `HasManyThrough` (`Get`, `Loaded`, `IsZero`, `MarshalJSON`) | Relations through another model |

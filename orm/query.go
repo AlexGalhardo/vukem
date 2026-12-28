@@ -572,7 +572,12 @@ func (q Query[T]) rawSelectSQL(cols string) (string, []any) {
 	b.WriteString(cols + " FROM " + q.quote(q.m.table))
 
 	for _, j := range q.joins {
-		b.WriteString(" " + j.kind + " JOIN " + q.quote(j.table) + " ON " + j.on)
+		target := j.source
+		if target == "" {
+			target = q.quote(j.table)
+		}
+
+		b.WriteString(" " + j.kind + " JOIN " + target + " ON " + j.on)
 	}
 
 	b.WriteString(where)

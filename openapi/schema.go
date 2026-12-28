@@ -144,7 +144,8 @@ func unwrapsJSON(t reflect.Type) bool {
 	n := t.Name()
 
 	return strings.HasPrefix(n, "BelongsTo[") || strings.HasPrefix(n, "HasOne[") ||
-		strings.HasPrefix(n, "HasMany[") || strings.HasPrefix(n, "ManyToMany[")
+		strings.HasPrefix(n, "HasMany[") || strings.HasPrefix(n, "ManyToMany[") ||
+		strings.HasPrefix(n, "HasOneThrough[") || strings.HasPrefix(n, "HasManyThrough[")
 }
 
 func (s *Schemas) wrapped(t reflect.Type) Schema {
