@@ -59,7 +59,7 @@ Boost adds Vukem guidelines to `AGENTS.md`, framework skills to `.claude/skills/
 
 ## Stability
 
-Vukem 1.x keeps the Go 1 compatibility promise: no breaking API changes until v2, deprecations kept for at least two minors, the two latest Go releases supported. Read the [stability policy](docs/stability.md) and the [upgrade guides](docs/upgrade/README.md).
+Vukem is currently `0.x` (pre-1.0): patch releases stay backwards-compatible, while `0.x` minor releases may introduce breaking changes (listed under **Changed**/**Removed** in the changelog, with deprecated `//go:fix inline` aliases where possible). Starting at `1.0`, Vukem 1.x keeps the Go 1 compatibility promise: no breaking API changes until v2, deprecations kept for at least two minors, and the two latest Go releases supported. Read the [stability policy](docs/stability.md) and the [upgrade guides](docs/upgrade/README.md).
 
 ## Contributing
 
