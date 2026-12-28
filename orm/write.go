@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -651,14 +652,20 @@ type JSON[T any] struct {
 	V T
 }
 
-// Value implements driver.Valuer.
+// Value implements driver.Valuer. It disables HTML escaping so characters
+// like <, > and & are stored literally (matching WhereJSONContains on MariaDB
+// text-backed JSON columns).
 func (j JSON[T]) Value() (driver.Value, error) {
-	b, err := json.Marshal(j.V)
-	if err != nil {
+	var b bytes.Buffer
+
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+
+	if err := enc.Encode(j.V); err != nil {
 		return nil, err
 	}
 
-	return string(b), nil
+	return strings.TrimSuffix(b.String(), "\n"), nil
 }
 
 // Scan implements sql.Scanner.
