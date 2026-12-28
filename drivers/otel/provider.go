@@ -57,6 +57,8 @@ type Config struct {
 	MetricReader sdkmetric.Reader
 	// QueryText records the SQL text on database spans (see WithQueryText).
 	QueryText bool
+	// CacheKeys records the key on cache spans (see WithCacheKeys).
+	CacheKeys bool
 	// DBSystem is db.system.name on database spans and metrics (see
 	// WithDBSystem). It defaults to the system of DATABASE_URL's scheme
 	// (postgresql, mysql, mariadb, sqlite); unknown schemes leave it unset.
@@ -190,6 +192,10 @@ func (p *Provider) Register(app *vukem.App) error {
 	opts := []Option{}
 	if p.cfg.QueryText {
 		opts = append(opts, WithQueryText())
+	}
+
+	if p.cfg.CacheKeys {
+		opts = append(opts, WithCacheKeys())
 	}
 
 	if sys := p.cfg.DBSystem; sys != "" {

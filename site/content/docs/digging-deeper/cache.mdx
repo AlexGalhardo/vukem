@@ -588,6 +588,43 @@ store or wrapper must implement cache.Sharer); the memory cache keeps
 one budget per process
 ```
 
+## Observing the cache
+
+A `cache.Observer` is told of every operation: which one, the key, whether a get hit, how long it took and the error. Use it to count hits or to trace the cache.
+
+```go title="app/services/cache_stats.go"
+package services
+
+import (
+	"context"
+	"sync/atomic"
+
+	"github.com/AlexGalhardo/vukem/cache"
+)
+
+// CacheStats counts the gets of a cache.
+type CacheStats struct{ Hits, Misses atomic.Int64 }
+
+// ObserveCache implements cache.Observer.
+func (s *CacheStats) ObserveCache(_ context.Context, e cache.Event) {
+	switch {
+	case e.Op != cache.OpGet || e.Err != nil:
+	case e.Hit:
+		s.Hits.Add(1)
+	default:
+		s.Misses.Add(1)
+	}
+}
+```
+
+Add it with `c.AddObserver(stats)`. The observer runs on the caller's goroutine, so keep it fast and safe for concurrent use; a panic in it is logged and skipped.
+
+- Without an observer the cache does no extra work.
+- `Cache.Store()` calls and locks are not reported.
+- **A key may hold personal data.** Do not log it unless you know what is in it.
+
+With [OpenTelemetry](/docs/digging-deeper/opentelemetry#cache-spans) you get spans and hit counts without writing an observer.
+
 ## Configuration
 
 | Variable | Type | Default | What it does |

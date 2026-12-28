@@ -84,11 +84,13 @@ func newOptions(opts []Option) options {
 }
 
 type instruments struct {
-	httpServer  metric.Float64Histogram
-	httpClient  metric.Float64Histogram
-	db          metric.Float64Histogram
-	job         metric.Float64Histogram
-	jobFailures metric.Int64Counter
+	httpServer    metric.Float64Histogram
+	httpClient    metric.Float64Histogram
+	db            metric.Float64Histogram
+	job           metric.Float64Histogram
+	jobFailures   metric.Int64Counter
+	cacheDuration metric.Float64Histogram
+	cacheLookups  metric.Int64Counter
 }
 
 func newInstruments(mp metric.MeterProvider) instruments {
@@ -113,23 +115,32 @@ func newInstruments(mp metric.MeterProvider) instruments {
 		failures, _ = noop.Int64Counter(MetricJobFailures)
 	}
 
+	lookups, err := m.Int64Counter(MetricCacheLookups, metric.WithUnit("{lookup}"),
+		metric.WithDescription("Cache gets, by hit."))
+	if err != nil {
+		lookups, _ = noop.Int64Counter(MetricCacheLookups)
+	}
+
 	return instruments{
-		httpServer:  histogram(MetricHTTPServerDuration, "Duration of HTTP server requests."),
-		httpClient:  histogram(MetricHTTPClientDuration, "Duration of outbound HTTP requests."),
-		db:          histogram(MetricDBDuration, "Duration of database statements."),
-		job:         histogram(MetricJobDuration, "Duration of queue job attempts."),
-		jobFailures: failures,
+		httpServer:    histogram(MetricHTTPServerDuration, "Duration of HTTP server requests."),
+		httpClient:    histogram(MetricHTTPClientDuration, "Duration of outbound HTTP requests."),
+		db:            histogram(MetricDBDuration, "Duration of database statements."),
+		job:           histogram(MetricJobDuration, "Duration of queue job attempts."),
+		jobFailures:   failures,
+		cacheDuration: histogram(MetricCacheDuration, "Duration of cache operations."),
+		cacheLookups:  lookups,
 	}
 }
 
 // Observer turns the reports of vukem's instrumentation hooks into spans
-// and metrics: it is a database.QueryObserver and a queue.Observer, wraps
-// mail transports and outbound HTTP round trippers. The Provider attaches
+// and metrics: it is a database.QueryObserver, a queue.Observer and a
+// cache.Observer, wraps mail transports and outbound HTTP round trippers. The Provider attaches
 // one to the app; build your own with NewObserver for a custom setup.
 //
-// Database and job reports arrive after the work is done, so their spans
-// are back-dated by the reported duration. Jobs run by a worker start a
-// new trace: the dispatching request's context is not carried in the job.
+// Database, job and cache reports arrive after the work is done, so their
+// spans are back-dated by the reported duration. A job continues the trace
+// of its dispatch through TracePropagator: its span and the spans of its
+// handler are children of the span that dispatched it.
 type Observer struct {
 	tracer trace.Tracer
 	inst   instruments
@@ -151,7 +162,10 @@ func NewObserver(tp trace.TracerProvider, opts ...Option) *Observer {
 
 // Instrumentation returns the hooks to pass to App.Instrument.
 func (ob *Observer) Instrumentation() vukem.Instrumentation {
-	return vukem.Instrumentation{Queries: ob, Jobs: ob, Mail: ob.MailTransport}
+	return vukem.Instrumentation{
+		Queries: ob, Jobs: ob, Mail: ob.MailTransport, Cache: ob,
+		Propagators: []queue.Propagator{TracePropagator()},
+	}
 }
 
 // ObserveQuery implements database.QueryObserver: one client span named

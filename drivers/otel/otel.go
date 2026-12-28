@@ -1,8 +1,10 @@
 // Package otel traces and measures Vukem apps with OpenTelemetry: a
 // net/http server middleware that emits one server span per request (W3C
 // traceparent and baggage propagation, HTTP semantic conventions), an
-// [Observer] that turns the app's database, queue and mail hooks
+// [Observer] that turns the app's database, queue, mail and cache hooks
 // (App.Instrument) and outbound HTTP round trips into spans and metrics,
+// [TracePropagator], which makes a queued job continue the trace of its
+// dispatch,
 // and a provider that builds an OTLP/HTTP TracerProvider (and a
 // MeterProvider on Config.MetricReader) from app.Source and flushes them
 // on shutdown.
@@ -45,6 +47,7 @@ type options struct {
 	propagator propagation.TextMapPropagator
 	meter      metric.MeterProvider
 	queryText  bool
+	cacheKeys  bool
 	inject     bool
 	dbSystem   string
 }

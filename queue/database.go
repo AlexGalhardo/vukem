@@ -35,6 +35,8 @@ type Database struct {
 	reserved sync.Map
 	// seq is the last value handed out by nextSeq.
 	seq atomic.Int64
+	// hasMeta remembers that the jobs table has the meta column.
+	hasMeta atomic.Bool
 }
 
 // DefaultTable and DefaultFailedTable are the tables the queue owns when
@@ -327,7 +329,13 @@ func (d *Database) Push(ctx context.Context, m *Message) error { return d.PushTx
 // PushTx inserts m with ex, so it is enqueued only if ex's transaction
 // commits (Queue.DispatchTx).
 func (d *Database) PushTx(ctx context.Context, ex database.Executor, m *Message) error {
+	m, err := d.storable(ctx, ex, m)
+	if err != nil {
+		return err
+	}
+
 	unique := strings.HasPrefix(m.ID, "u:")
+
 	stmt, args, err := insertJob("{j}", m, "seq", d.nextSeq())
 	if err != nil {
 		return err
@@ -365,6 +373,29 @@ func ignoreIDClash(dl database.Dialect, stmt string) string {
 	}
 
 	return stmt + ` ON CONFLICT (id) DO NOTHING`
+}
+
+// storable is m, without its values when they are all Optional and the jobs table has no meta column. It asks
+// before the INSERT because a failed statement would end a PostgreSQL transaction.
+func (d *Database) storable(ctx context.Context, ex database.Executor, m *Message) (*Message, error) {
+	if len(m.Meta) == 0 || required(m.Meta) || d.hasMeta.Load() {
+		return m, nil
+	}
+
+	found, err := d.hasColumnOn(ctx, ex, "{j}", "meta")
+	if err != nil {
+		return nil, fmt.Errorf("queue: probe meta column: %w", err)
+	}
+
+	if found {
+		d.hasMeta.Store(true) // a column is added, never removed
+		return m, nil
+	}
+
+	bare := *m
+	bare.Meta = nil
+
+	return &bare, nil
 }
 
 func errNoMeta(err error) error { return fmt.Errorf("%w: %w", ErrNoMetaColumn, err) }
@@ -605,7 +636,11 @@ func (d *Database) FailAndPush(ctx context.Context, m *Message, next []*Message)
 		// The marked id records that the values are gone: the job stays in
 		// the failed jobs and Retry refuses it.
 		bare := *m
-		bare.ID, bare.Meta = markValues(m.ID), nil
+		bare.Meta = nil
+		if required(m.Meta) {
+			bare.ID = markValues(m.ID)
+		}
+
 		err = d.fail(ctx, &bare, where, args, next)
 	}
 

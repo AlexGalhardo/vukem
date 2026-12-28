@@ -320,7 +320,7 @@ func (q *Queue) prepareBatch(ctx context.Context, b Batch, opts []Option) (*prep
 
 	now := q.clock().UTC()
 	id := newID()
-	hasMeta := len(meta) > 0
+	hasMeta := required(meta)
 
 	pb := &preparedBatch{
 		rec: &BatchRecord{

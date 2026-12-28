@@ -17,6 +17,22 @@ func (d *Database) PushDebounced(ctx context.Context, ex database.Executor, m *M
 		ex = d.db
 	}
 
+	stored, err := d.storable(ctx, ex, m)
+	if err != nil {
+		return err
+	}
+
+	// The copy that is stored takes the id of its slot, which the caller's message gets back.
+	err = d.debounceInto(ctx, ex, stored, maxWait)
+	m.ID = stored.ID
+
+	return err
+}
+
+// debounceInto is PushDebounced on a message the tables can hold.
+func (d *Database) debounceInto(ctx context.Context, ex database.Executor, m *Message,
+	maxWait time.Duration,
+) error {
 	clearMeta := false
 	if len(m.Meta) == 0 {
 		var err error

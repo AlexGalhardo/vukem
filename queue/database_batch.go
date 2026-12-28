@@ -483,7 +483,10 @@ func (d *Database) SettleBatchJob(ctx context.Context, m *Message, batchID strin
 			"job", m.Kind, "id", m.ID)
 
 		bare := *m
-		bare.ID, bare.Meta = markValues(m.ID), nil
+		bare.Meta = nil
+		if required(m.Meta) {
+			bare.ID = markValues(m.ID)
+		}
 
 		return d.settleBatchTx(ctx, &bare, where, args, batchID, index, outcome, failure)
 	}

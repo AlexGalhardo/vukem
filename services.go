@@ -150,6 +150,10 @@ func (a *App) Cache() (*cache.Cache, error) {
 		}
 
 		if a.cache != nil {
+			for _, obs := range a.cacheObservers() {
+				a.cache.AddObserver(obs)
+			}
+
 			a.cache.SetLogger(a.Log)
 			a.addDrain(a.cache.Shutdown)
 		}
