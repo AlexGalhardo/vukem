@@ -70,7 +70,7 @@ export function Header({ groupsByVersion }: { groupsByVersion: Record<string, Na
     <Providers>
     <header className="sticky top-0 z-40 h-(--header-h) border-b border-border bg-bg/80 backdrop-blur-md supports-[backdrop-filter]:bg-bg/70">
       {/* Same container as app/docs/layout.tsx; the left column matches the sidebar width. */}
-      <div className="mx-auto flex h-full max-w-[90rem] items-center gap-2 px-4 sm:gap-3 sm:px-6 lg:grid lg:grid-cols-[16rem_1fr_16rem] lg:gap-0">
+      <div className="mx-auto flex h-full max-w-site items-center gap-2 px-4 sm:gap-3 sm:px-6 lg:grid lg:grid-cols-[16rem_1fr_16rem] lg:gap-0">
         <div className="flex items-center gap-2 sm:gap-3">
           <MobileNav groupsByVersion={groupsByVersion} />
           <Logo />
