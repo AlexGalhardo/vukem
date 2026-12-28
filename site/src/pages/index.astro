@@ -58,9 +58,9 @@ const panels = await Promise.all(
 			</section>
 
 			<section data-feature-tabs class="flex min-h-0 min-w-0 flex-col gap-2 md:max-h-full" aria-label="Framework features">
-				<div role="tablist" aria-label="Framework features" class="tablist -mx-5 flex shrink-0 snap-x snap-proximity gap-2 overflow-x-auto px-6 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:mx-0 md:px-1 md:pr-10">
+				<div role="tablist" aria-label="Framework features" class="tablist flex shrink-0 flex-wrap gap-1.5 py-0.5">
 					{panels.map(({ tab }, i) => (
-						<button type="button" role="tab" id={`tab-${tab.id}`} aria-selected={i === 0 ? "true" : "false"} aria-controls={`panel-${tab.id}`} tabindex={i === 0 ? 0 : -1} class="shrink-0 snap-start rounded-full border border-border-strong px-4 py-1.5 text-sm font-medium text-muted transition-colors hover:text-fg aria-selected:border-fg aria-selected:bg-fg aria-selected:text-bg">{tab.label}</button>
+						<button type="button" role="tab" id={`tab-${tab.id}`} aria-selected={i === 0 ? "true" : "false"} aria-controls={`panel-${tab.id}`} tabindex={i === 0 ? 0 : -1} class="rounded-full border border-border-strong px-3 py-1 text-xs font-medium text-muted transition-colors hover:text-fg aria-selected:border-fg aria-selected:bg-fg aria-selected:text-bg">{tab.label}</button>
 					))}
 				</div>
 				<div class="tab-panels grid min-h-0 grid-cols-[minmax(0,1fr)]">
@@ -110,13 +110,13 @@ const panels = await Promise.all(
 	/* The two columns are narrow below 1024px, so the text takes more lines and the code gives up height. */
 	@media (min-width: 768px) {
 		.home {
-			--code-h: clamp(11rem, calc(100dvh - 600px), 28rem);
+			--code-h: clamp(10rem, calc(100dvh - 640px), 27rem);
 		}
 	}
 
 	@media (min-width: 1024px) {
 		.home {
-			--code-h: clamp(15rem, calc(100dvh - 460px), 32rem);
+			--code-h: clamp(14rem, calc(100dvh - 496px), 31rem);
 		}
 	}
 
@@ -175,10 +175,6 @@ const panels = await Promise.all(
 
 	.tab-panels > [role="tabpanel"]:not([data-active]) {
 		visibility: hidden;
-	}
-
-	.tablist {
-		mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent);
 	}
 
 	.terminal .terminal-copy {
