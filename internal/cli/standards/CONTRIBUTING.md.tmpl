@@ -6,7 +6,7 @@ merged.
 ## Set up
 
 You need [Go](https://go.dev/dl/) (the version in `go.mod`) and the Vukem CLI
-([installation](https://vukem.dev/docs/installation)). Then, from a clone:
+([installation](https://alexgalhardo.github.io/vukem/docs/installation)). Then, from a clone:
 
 ```sh
 cp .env.example .env
@@ -29,7 +29,7 @@ go tool govulncheck ./...   # known vulnerabilities in the dependency tree
 {{end}}```
 
 Add or change a test with every behaviour change. The
-[testing guide](https://vukem.dev/docs/testing/overview) covers the fluent
+[testing guide](https://alexgalhardo.github.io/vukem/docs/testing/overview) covers the fluent
 HTTP client, factories and the test database.
 
 ## Commits
@@ -78,7 +78,7 @@ git config core.hooksPath .githooks
 - Comments explain *why*, not *what*. Skip the ones the code already says.
 - Follow the framework's conventions: no globals, no `init()` registration,
   `context.Context` first
-  ([architecture](https://vukem.dev/docs/architecture/lifecycle)).
+  ([architecture](https://alexgalhardo.github.io/vukem/docs/architecture/lifecycle)).
 - Everything in English: code, comments, commits and documentation.
 
 ## Reporting a bug

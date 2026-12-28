@@ -20,7 +20,7 @@ type doctorTool struct {
 
 // starterUpgradeDocs is the page that explains how to move a customized
 // starter without letting the CLI rewrite files the app owns.
-const starterUpgradeDocs = "https://vukem.dev/docs/cli/reference-new#upgrading-a-starter"
+const starterUpgradeDocs = "https://alexgalhardo.github.io/vukem/docs/cli/reference-new#upgrading-a-starter"
 
 func doctorTools() []doctorTool {
 	return []doctorTool{

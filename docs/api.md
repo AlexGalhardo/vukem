@@ -498,7 +498,7 @@ for _, p := range grpctest.Protocols() { // grpc, grpc-web, connect, connect+jso
 
 ## JSON-RPC
 
-`jsonrpc` serves [JSON-RPC 2.0](https://www.jsonrpc.org/specification) as a plain `http.Handler`, so router middleware (auth, rate limits, request ids, logging, tracing) applies to every call. Site: [JSON-RPC](https://vukem.dev/docs/rest-apis/json-rpc).
+`jsonrpc` serves [JSON-RPC 2.0](https://www.jsonrpc.org/specification) as a plain `http.Handler`, so router middleware (auth, rate limits, request ids, logging, tracing) applies to every call. Site: [JSON-RPC](https://alexgalhardo.github.io/vukem/docs/rest-apis/json-rpc).
 
 ```go
 rpc := jsonrpc.NewServer(jsonrpc.Config{Logger: app.Logger}) // MaxBatch 50, MaxBodyBytes 1 MiB by default

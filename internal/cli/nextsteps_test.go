@@ -30,7 +30,7 @@ func TestStarterREADMEDocumentationLinks(t *testing.T) {
 		"CLI":             "/docs/cli/overview",
 		"Deployment":      "/docs/deployment/single-binary",
 	} {
-		if !strings.Contains(readme, "["+name+"](https://vukem.dev"+href+")") {
+		if !strings.Contains(readme, "["+name+"](https://alexgalhardo.github.io/vukem"+href+")") {
 			t.Errorf("README does not link %q to %s", name, href)
 		}
 	}
