@@ -231,3 +231,4 @@ Exported identifiers added after the inventory above, each additive under the [s
 | `orm` | `HasOneThrough`, `HasManyThrough` (`Get`, `Loaded`, `IsZero`, `MarshalJSON`) | Relations through another model |
 | `drivers/websocket` | `Pusher`, `PusherConfig`, `PusherFrame`, `NewPusher`, `Pusher.Handle`, `Pusher.Handler`, `Pusher.Auth`, `Pusher.AuthHandler`, `Pusher.Sign`, `Pusher.Verify`, `PusherEvent*`, `DefaultPusherActivityTimeout`, `DefaultPusherRateLimit`, `MinPusherSecretLength` | Pusher Channels protocol v7 handler and HMAC auth endpoint for Laravel Echo and `pusher-js` |
 | `inertia` | `Live`, `Prop.Live`, `Prop.Throttle`, `Page.LiveProps` | Inertia v3 live props (`liveProps` page metadata) for broadcast-triggered partial reloads |
+| `openapi` | `GoClientWith`, `GoClientOptions` | Go client generation with recorded CLI header flags |
