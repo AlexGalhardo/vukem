@@ -396,17 +396,17 @@ func TestHasThroughJSONAndWrites(t *testing.T) {
 // Invalid declarations: each model must panic when it is first checked.
 type thNoFK struct {
 	ID    int64                          `db:"id"`
-	Posts HasManyThrough[thPost, thUser] `orm:"fk:nope,through_fk:user_id"`
+	Posts HasManyThrough[thPost, thUser] `        orm:"fk:nope,through_fk:user_id"`
 }
 
 type thNoThroughFK struct {
 	ID    int64                          `db:"id"`
-	Posts HasManyThrough[thPost, thUser] `orm:"fk:country_id,through_fk:nope"`
+	Posts HasManyThrough[thPost, thUser] `        orm:"fk:country_id,through_fk:nope"`
 }
 
 type thPivotTag struct {
 	ID    int64                          `db:"id"`
-	Posts HasManyThrough[thPost, thUser] `orm:"fk:country_id,through_fk:user_id,pivot:x"`
+	Posts HasManyThrough[thPost, thUser] `        orm:"fk:country_id,through_fk:user_id,pivot:x"`
 }
 
 type thPair struct {
@@ -418,12 +418,12 @@ func (thPair) PrimaryKeys() []string { return []string{"a", "b"} }
 
 type thCompositeThrough struct {
 	ID    int64                          `db:"id"`
-	Posts HasManyThrough[thPost, thPair] `orm:"fk:own_id,through_fk:user_id"`
+	Posts HasManyThrough[thPost, thPair] `        orm:"fk:own_id,through_fk:user_id"`
 }
 
 type thThroughOnOther struct {
 	ID    int64           `db:"id"`
-	Posts HasMany[thPost] `orm:"through_fk:user_id"`
+	Posts HasMany[thPost] `        orm:"through_fk:user_id"`
 }
 
 type thCompositeOwner struct {

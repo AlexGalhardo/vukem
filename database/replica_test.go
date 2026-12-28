@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -71,7 +72,7 @@ func openPrimaryAndReplicas(t *testing.T, replicaLabels ...string) (*DB, *bytes.
 	return db, &logBuf
 }
 
-func queryFirstName(t *testing.T, ctx context.Context, db *DB) string {
+func queryFirstName(ctx context.Context, t *testing.T, db *DB) string {
 	t.Helper()
 
 	var name string
@@ -82,13 +83,20 @@ func queryFirstName(t *testing.T, ctx context.Context, db *DB) string {
 	return name
 }
 
-func queryAllNames(t *testing.T, ctx context.Context, db *DB, q string) []string {
+func queryAllNames(ctx context.Context, t *testing.T, db *DB, q string) []string {
 	t.Helper()
 
 	rows, err := db.QueryContext(ctx, q)
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	return scanNames(t, rows)
+}
+
+func scanNames(t *testing.T, rows *sql.Rows) []string {
+	t.Helper()
+
 	defer rows.Close()
 
 	var out []string
@@ -109,6 +117,16 @@ func queryAllNames(t *testing.T, ctx context.Context, db *DB, q string) []string
 	return out
 }
 
+func queryError(ctx context.Context, db *DB, q string) error {
+	rows, err := db.QueryContext(ctx, q)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	return rows.Err()
+}
+
 func TestReadReplicasRouting(t *testing.T) {
 	t.Parallel()
 
@@ -116,17 +134,17 @@ func TestReadReplicasRouting(t *testing.T) {
 	ctx := t.Context()
 
 	// Plain SELECT routes to replica.
-	if got := queryFirstName(t, ctx, db); got != "replica" {
+	if got := queryFirstName(ctx, t, db); got != "replica" {
 		t.Errorf("QueryRowContext(SELECT) = %q, want %q", got, "replica")
 	}
 
-	if got := queryAllNames(t, ctx, db, "  -- lead\n/* c */ SELECT name FROM items WHERE id = 1;"); len(got) != 1 ||
+	if got := queryAllNames(ctx, t, db, "  -- lead\n/* c */ SELECT name FROM items WHERE id = 1;"); len(got) != 1 ||
 		got[0] != "replica" {
 		t.Errorf("QueryContext(commented SELECT) = %v, want [replica]", got)
 	}
 
 	// WithPrimary forces primary.
-	if got := queryFirstName(t, WithPrimary(ctx), db); got != "primary" {
+	if got := queryFirstName(WithPrimary(ctx), t, db); got != "primary" {
 		t.Errorf("QueryRowContext(WithPrimary) = %q, want %q", got, "primary")
 	}
 
@@ -145,25 +163,8 @@ func TestReadReplicasRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var multiName string
-	if rows.Next() {
-		if err := rows.Scan(&multiName); err != nil {
-			_ = rows.Close()
-			t.Fatal(err)
-		}
-	}
-
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		t.Fatal(err)
-	}
-
-	if err := rows.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	if multiName != "primary" {
-		t.Errorf("QueryWriteContext = %q, want %q", multiName, "primary")
+	if got := scanNames(t, rows); !slices.Equal(got, []string{"primary"}) {
+		t.Errorf("QueryWriteContext = %v, want [primary]", got)
 	}
 
 	// Transactions (both read-write and read-only) run on primary.
@@ -214,11 +215,11 @@ func TestReadReplicasRouting(t *testing.T) {
 	}
 
 	// Primary now has 3 rows, replica still has 1.
-	if got := queryAllNames(t, WithPrimary(ctx), db, `SELECT name FROM items ORDER BY id`); len(got) != 3 {
+	if got := queryAllNames(WithPrimary(ctx), t, db, `SELECT name FROM items ORDER BY id`); len(got) != 3 {
 		t.Errorf("primary row count = %d, want 3", len(got))
 	}
 
-	if got := queryAllNames(t, ctx, db, `SELECT name FROM items ORDER BY id`); len(got) != 1 || got[0] != "replica" {
+	if got := queryAllNames(ctx, t, db, `SELECT name FROM items ORDER BY id`); len(got) != 1 || got[0] != "replica" {
 		t.Errorf("replica rows = %v, want [replica]", got)
 	}
 }
@@ -300,7 +301,7 @@ func TestSecurity_ReplicaNeverRoutesUnsafeStatements(t *testing.T) {
 
 	// Prove end-to-end on live SQLite pools that a multi-statement query never hits the replica.
 	db, _ := openPrimaryAndReplicas(t, "replica")
-	if got := queryAllNames(t, t.Context(), db, `SELECT 1; SELECT name FROM items WHERE id = 1`); len(got) != 1 ||
+	if got := queryAllNames(t.Context(), t, db, `SELECT 1; SELECT name FROM items WHERE id = 1`); len(got) != 1 ||
 		got[0] != "primary" {
 		t.Errorf("multi-statement query returned %v, want [primary]", got)
 	}
@@ -315,7 +316,7 @@ func TestReadReplicasStickyReads(t *testing.T) {
 		t.Parallel()
 
 		ctx := WithStickyReads(t.Context())
-		if got := queryFirstName(t, ctx, db); got != "replica" {
+		if got := queryFirstName(ctx, t, db); got != "replica" {
 			t.Errorf("before write = %q, want %q", got, "replica")
 		}
 
@@ -323,12 +324,12 @@ func TestReadReplicasStickyReads(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if got := queryFirstName(t, ctx, db); got != "primary" {
+		if got := queryFirstName(ctx, t, db); got != "primary" {
 			t.Errorf("after ExecContext = %q, want %q", got, "primary")
 		}
 
 		// A fresh sticky scope starts on the replica again.
-		if got := queryFirstName(t, WithStickyReads(t.Context()), db); got != "replica" {
+		if got := queryFirstName(WithStickyReads(t.Context()), t, db); got != "replica" {
 			t.Errorf("fresh sticky context = %q, want %q", got, "replica")
 		}
 	})
@@ -347,7 +348,7 @@ func TestReadReplicasStickyReads(t *testing.T) {
 			t.Errorf("QueryRowWriteContext = %q, want %q", name, "primary")
 		}
 
-		if got := queryFirstName(t, ctx, db); got != "replica" {
+		if got := queryFirstName(ctx, t, db); got != "replica" {
 			t.Errorf("after QueryRowWriteContext(SELECT) = %q, want %q", got, "replica")
 		}
 	})
@@ -363,7 +364,7 @@ func TestReadReplicasStickyReads(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if got := queryFirstName(t, ctx, db); got != "primary" {
+		if got := queryFirstName(ctx, t, db); got != "primary" {
 			t.Errorf("after QueryRowWriteContext(INSERT RETURNING) = %q, want %q", got, "primary")
 		}
 	})
@@ -380,7 +381,7 @@ func TestReadReplicasStickyReads(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if got := queryFirstName(t, ctx, db); got != "replica" {
+		if got := queryFirstName(ctx, t, db); got != "replica" {
 			t.Errorf("after ReadOnly Tx = %q, want %q", got, "replica")
 		}
 
@@ -391,7 +392,7 @@ func TestReadReplicasStickyReads(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if got := queryFirstName(t, ctx, db); got != "primary" {
+		if got := queryFirstName(ctx, t, db); got != "primary" {
 			t.Errorf("after read-write Tx = %q, want %q", got, "primary")
 		}
 	})
@@ -433,7 +434,7 @@ func TestReadReplicasPrimaryView(t *testing.T) {
 	ctx := WithStickyReads(t.Context())
 
 	// Reads on Primary() go to primary.
-	if got := queryFirstName(t, ctx, primary); got != "primary" {
+	if got := queryFirstName(ctx, t, primary); got != "primary" {
 		t.Errorf("Primary().QueryRowContext = %q, want %q", got, "primary")
 	}
 
@@ -442,7 +443,7 @@ func TestReadReplicasPrimaryView(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := queryFirstName(t, ctx, db); got != "replica" {
+	if got := queryFirstName(ctx, t, db); got != "replica" {
 		t.Errorf("after Primary().ExecContext, db read = %q, want %q", got, "replica")
 	}
 
@@ -455,7 +456,7 @@ func TestReadReplicasPrimaryView(t *testing.T) {
 		t.Errorf("Primary().Close() = %v, want nil", err)
 	}
 
-	if got := queryFirstName(t, WithPrimary(t.Context()), db); got != "primary" {
+	if got := queryFirstName(WithPrimary(t.Context()), t, db); got != "primary" {
 		t.Errorf("after Primary().Close(), db read = %q, want %q", got, "primary")
 	}
 }
@@ -474,9 +475,7 @@ func TestReadReplicasFailoverAndCooldown(t *testing.T) {
 		ctx := t.Context()
 
 		// Healthy SQL error does NOT mark replica unhealthy or fall back.
-		badRows, err := db.QueryContext(ctx, `SELECT * FROM no_such_table`)
-		if err == nil {
-			_ = badRows.Close()
+		if err := queryError(ctx, db, `SELECT * FROM no_such_table`); err == nil {
 			t.Fatal("QueryContext(no_such_table) = nil, want error")
 		}
 
@@ -490,7 +489,7 @@ func TestReadReplicasFailoverAndCooldown(t *testing.T) {
 		}
 
 		// First read fails on replica, fails ping -> marks unhealthy for 10s, falls back to primary.
-		if got := queryFirstName(t, ctx, db); got != "primary" {
+		if got := queryFirstName(ctx, t, db); got != "primary" {
 			t.Errorf("fallback QueryRowContext = %q, want %q", got, "primary")
 		}
 
@@ -505,7 +504,7 @@ func TestReadReplicasFailoverAndCooldown(t *testing.T) {
 		// During cooldown, QueryContext also falls back directly to primary.
 		now = now.Add(5 * time.Second)
 
-		if got := queryAllNames(t, ctx, db, `SELECT name FROM items WHERE id = 1`); len(got) != 1 ||
+		if got := queryAllNames(ctx, t, db, `SELECT name FROM items WHERE id = 1`); len(got) != 1 ||
 			got[0] != "primary" {
 			t.Errorf("during cooldown QueryContext = %v, want [primary]", got)
 		}
@@ -525,7 +524,7 @@ func TestReadReplicasFailoverAndCooldown(t *testing.T) {
 
 		seen := map[string]int{}
 		for range 4 {
-			seen[queryFirstName(t, ctx, db)]++
+			seen[queryFirstName(ctx, t, db)]++
 		}
 
 		if seen["r1"] != 2 || seen["r2"] != 2 {
@@ -538,7 +537,7 @@ func TestReadReplicasFailoverAndCooldown(t *testing.T) {
 		}
 
 		for range 4 {
-			if got := queryFirstName(t, ctx, db); got != "r2" {
+			if got := queryFirstName(ctx, t, db); got != "r2" {
 				t.Errorf("with r1 down, read = %q, want %q", got, "r2")
 			}
 		}

@@ -23,7 +23,7 @@ type replicaItem struct {
 	Code    string                     `db:"code"`
 	Secret  orm.Encrypted[string]      `db:"secret"`
 	Version int64                      `db:"version" orm:"version"`
-	Tags    orm.ManyToMany[replicaTag] `orm:"pivot:r_item_tags,fk:item_id,rk:tag_id"`
+	Tags    orm.ManyToMany[replicaTag] `             orm:"pivot:r_item_tags,fk:item_id,rk:tag_id"`
 }
 
 func (replicaItem) Table() string { return "r_items" }

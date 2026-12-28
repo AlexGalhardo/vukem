@@ -290,7 +290,9 @@ func (m *meta) checkRelations(rt reflect.Type) {
 		if r, ok := m.relations[name]; !ok || !r.countable() {
 			panic(fmt.Sprintf(
 				"orm: %s has a count field for %q, which is not a HasMany, ManyToMany, HasManyThrough or MorphMany relation",
-				rt, name))
+				rt,
+				name,
+			))
 		}
 	}
 }
