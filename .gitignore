@@ -40,8 +40,7 @@ site/out/
 /storage/*.sqlite*
 vukem-feedback.md
 
-# Local advisor plans and the worker prompt for the execution session
-/plans/
+# Local worker prompt for the execution session
 PROMPT-TO-WORKERS.md
 
 # Per-worktree tool caches (task sets GOLANGCI_LINT_CACHE here)
