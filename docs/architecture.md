@@ -38,6 +38,7 @@ vukem/                            module github.com/AlexGalhardo/vukem
 ├── admin/                        admin panel from ORM models + z schemas, audit log (BETA)
 ├── social/                       OAuth2/OIDC social login (Ally-style)           (ALPHA)
 ├── mail/ cache/ storage/ events/                                                (ALPHA)
+├── task/                         concurrent work with cancellation: Run, Map, Each
 ├── openapi/ apidocs/             OpenAPI 3.1 generator, TS/Zod codegen, Scalar API reference
 ├── queue/ schedule/ ratelimit/   typed jobs (sync/memory/database drivers), cron scheduler, GCRA limiter
 ├── vite/                         Vite tags: hot file (dev), manifest, CSP nonce, SRI
