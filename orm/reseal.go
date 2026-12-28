@@ -146,7 +146,7 @@ func (rs resealer) read(ctx context.Context, last any, limit int) ([]sealedRow, 
 
 	q += fmt.Sprintf(" ORDER BY %s LIMIT %d", d.Quote(rs.m.pk), limit)
 
-	res, err := rs.db.QueryContext(ctx, q, args...)
+	res, err := rs.db.QueryContext(database.WithPrimary(ctx), q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("orm: reseal %s: %w", rs.m.table, err)
 	}

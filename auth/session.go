@@ -504,7 +504,7 @@ type RememberStore struct {
 
 // NewRememberStore uses the remember_tokens table.
 func NewRememberStore(ex database.Executor) *RememberStore {
-	return &RememberStore{ex: ex, table: "remember_tokens", now: time.Now}
+	return &RememberStore{ex: primaryExecutor(ex), table: "remember_tokens", now: time.Now}
 }
 
 func (r *RememberStore) q(sqlText string) string {

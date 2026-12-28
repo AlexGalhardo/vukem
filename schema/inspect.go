@@ -102,6 +102,8 @@ type ForeignKeyInfo struct {
 // Inspect reads the schema of the database behind ex: every base table of
 // the current schema (PostgreSQL), database (MySQL) or file (SQLite).
 func Inspect(ctx context.Context, ex database.Executor) (Snapshot, error) {
+	ex = primaryExecutor(ex)
+
 	names, err := listTables(ctx, ex)
 	if err != nil {
 		return Snapshot{}, err
@@ -124,6 +126,8 @@ func Inspect(ctx context.Context, ex database.Executor) (Snapshot, error) {
 // InspectTable reads one table; the second result is false when it does
 // not exist.
 func InspectTable(ctx context.Context, ex database.Executor, table string) (TableInfo, bool, error) {
+	ex = primaryExecutor(ex)
+
 	if err := checkIdent("table", table); err != nil {
 		return TableInfo{}, false, err
 	}
@@ -165,6 +169,8 @@ func listSQLiteTables(ctx context.Context, ex database.Executor) ([]string, erro
 // PostgreSQL) of the current schema (PostgreSQL), database (MySQL) or file
 // (SQLite), sorted. Inspect never lists them: a view is not a table.
 func InspectViews(ctx context.Context, ex database.Executor) ([]string, error) {
+	ex = primaryExecutor(ex)
+
 	var q string
 
 	switch family(ex) {

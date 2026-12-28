@@ -161,7 +161,7 @@ func (t *Tokens) logOutdated(ctx context.Context, log *slog.Logger, attrs ...any
 
 // NewTokens uses the access_tokens table.
 func NewTokens(ex database.Executor) *Tokens {
-	return &Tokens{ex: ex, table: "access_tokens", Now: time.Now}
+	return &Tokens{ex: primaryExecutor(ex), table: "access_tokens", Now: time.Now}
 }
 
 func (t *Tokens) now() time.Time {

@@ -631,13 +631,30 @@ vukem.WithQueryObservers(observers.Slow{
 - A panicking observer is logged (its type and the panic value, never SQL or arguments) and skipped: the statement still returns its result, and the observers after it still run.
 - Without observers the cost is one nil check per statement.
 
+## Read replicas
+
+Set `DB_READ_URLS` to a comma-separated list of read replica URLs (same dialect as `DATABASE_URL`), or pass `database.WithReadReplicas(urls...)` to `database.Open`:
+
+```bash title=".env"
+DATABASE_URL=postgres://app:secret@primary.internal:5432/app
+DB_READ_URLS=postgres://app:secret@replica1.internal:5432/app,postgres://app:secret@replica2.internal:5432/app
+```
+
+When `DB_READ_URLS` is empty, every statement runs on the primary with zero extra work.
+
+- **What goes to a replica:** Only single plain `SELECT` statements outside a transaction route round-robin to healthy replicas. Writes, transactions, `QueryWriteContext`/`QueryRowWriteContext`, locking reads (`FOR UPDATE`, `FOR SHARE`, `LOCK IN SHARE MODE`), `RETURNING`, `INTO`, `nextval`, locking functions (`*_LOCK(`), and multi-statement queries always stay on the primary.
+- **Read after write (sticky reads):** When `DB_READ_URLS` is set, `App.Handler()` wraps each HTTP request with `database.WithStickyReads`, and the queue worker wraps each job attempt with its own `WithStickyReads` scope. Once a request or job writes (or opens a read-write transaction), its remaining reads go to the primary so it sees its own writes. Outside HTTP requests and jobs, use `database.WithPrimary(ctx)` when you need fresh primary data; otherwise replication lag can return older rows.
+- **Framework isolation:** Framework stores (cache, sessions, queue, flags, notifications, webhooks, migrations, auth, OAuth) use `db.Primary()`, so internal framework writes never pin a user request to the primary, and framework reads never lag behind.
+- **Failover:** If a replica query fails and a ping to that replica fails too, the replica leaves rotation for 10 seconds. If every replica is unhealthy, reads fall back to the primary and log a warning.
+
 ## Configuration
 
-`app.DB()` reads three variables:
+`app.DB()` reads four variables:
 
 | Variable | Type | Default | What it does |
 | --- | --- | --- | --- |
 | `DATABASE_URL` | string | `file:storage/database.sqlite` | Where the database is; the scheme picks the driver |
+| `DB_READ_URLS` | string | empty | Comma-separated read replica URLs (same dialect as `DATABASE_URL`) |
 | `DB_MAX_OPEN` | int | `10` | Maximum open connections (on SQLite: the reader pool) |
 | `DB_MAX_IDLE` | int | `5` | Idle connections kept ready |
 

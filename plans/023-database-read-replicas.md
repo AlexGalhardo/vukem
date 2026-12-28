@@ -1,6 +1,6 @@
 # 023: Database: read replicas
 
-- **Status:** todo
+- **Status:** done
 - **Track:** Data
 - **Effort:** L
 - **Depends on:** none
@@ -39,3 +39,7 @@ An app cannot send its reads to a replica; `database.Manager` is only a registry
 7. Middleware in `App.Handler()` only with `DB_READ_URLS`; `db:seed` uses `WithPrimary`. Do not mark the context of the commands, or `queue:work` stays on the primary.
 8. Worker: `database.WithStickyReads(ctx)` in `queue.attempt`, one mark for each job.
 9. Tests: two SQLite files with different rows; close the pool of the replica to simulate a failure.
+
+## Result
+
+Implemented read replicas in `database/` (`WithReadReplicas`, `WithPrimary`, `WithStickyReads`, `(*DB).Primary`, fail-closed SQL routing, 10s unhealthy cooldown + primary fallback logging), `vukem` (`DatabaseConfig.ReadURLs` / `DB_READ_URLS`, sticky-reads middleware in `App.Handler()` only when `DB_READ_URLS` is set, `WithPrimary` in `db:seed`), `queue.attempt` (per-job `WithStickyReads`), `orm` (`WithPrimary` in `pivotIDs`, `staleOrMissing`, `Reseal`, `Unique`, `Exists`), `contrib/workflow` (`QueryRowWriteContext`/`QueryWriteContext`), and `(*DB).Primary()` across cache, queue, flags, notify, webhook, schema/migrator, auth stores, and oauth. Verified with two-file SQLite unit/integration tests and `TestSecurity_ReplicaNeverRoutesUnsafeStatements`. PostgreSQL and MySQL replica integration tests were not run locally (no live replica containers in this environment).

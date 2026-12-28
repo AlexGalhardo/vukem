@@ -44,7 +44,7 @@ Exported identifiers at review time (functions, types, constants, variables and 
 | `contrib/stripe` | 45 | Minimal Stripe client mirroring Stripe's verbs (`Create*`, `Get*`, `Update*`, `Cancel*`), webhook verification and handler, typed errors |
 | `crypt` | 15 | AES-GCM `Encrypter` with key rotation, sealed strings and encrypted cookies |
 | `csrf` | 5 | Middleware, token accessor, field and header names |
-| `database` | 44 | `DB`/`Tx`/`Executor`, dialects, drivers, connection `Manager`, query observer, `RunInTx` |
+| `database` | 48 | `DB`/`Tx`/`Executor`, dialects, drivers, read replicas (`WithReadReplicas`, `WithPrimary`, `WithStickyReads`, `DB.Primary`), connection `Manager`, query observer, `RunInTx` |
 | `database/dbtest` | 1 | `Run`: dialect conformance suite for drivers (fixtures now unexported) |
 | `devtools` | 33 | `/_vukem` dashboard: recorder, its record types and observer hooks |
 | `drivers/mongo` | 22 | Typed collections (`Collection[T]`, `Coll[T]`), `Open`, raw escape hatches |

@@ -134,7 +134,7 @@ func NewMigrator(db *database.DB, migrations []Migration) (*Migrator, error) {
 	sorted := slices.Clone(migrations)
 	slices.SortFunc(sorted, func(a, b Migration) int { return cmp.Compare(a.ID, b.ID) })
 
-	return &Migrator{db: db, migrations: sorted, table: "migrations"}, nil
+	return &Migrator{db: db.Primary(), migrations: sorted, table: "migrations"}, nil
 }
 
 type applied struct {
@@ -666,7 +666,7 @@ func pollLock(ctx context.Context, conn *sql.Conn, query string, key any) error 
 }
 
 // DropAll drops every table of the database (db:wipe, migrate:fresh).
-func DropAll(ctx context.Context, db *database.DB) error { return dropAll(ctx, db) }
+func DropAll(ctx context.Context, db *database.DB) error { return dropAll(ctx, db.Primary()) }
 
 func dropAll(ctx context.Context, db *database.DB) error {
 	family := database.MustCapabilities(db.Dialect()).Family

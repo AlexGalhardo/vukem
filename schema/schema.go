@@ -55,8 +55,19 @@ type Schema struct {
 	executed int
 }
 
+// primaryExecutor unwraps a *database.DB to its primary view so DDL and schema
+// inspection never hit read replicas or pin sticky contexts.
+func primaryExecutor(ex database.Executor) database.Executor {
+	if db, ok := ex.(*database.DB); ok {
+		return db.Primary()
+	}
+
+	return ex
+}
+
 // New returns a Schema bound to ctx and ex.
 func New(ctx context.Context, ex database.Executor) *Schema {
+	ex = primaryExecutor(ex)
 	return &Schema{ctx: ctx, ex: ex, d: ex.Dialect()}
 }
 

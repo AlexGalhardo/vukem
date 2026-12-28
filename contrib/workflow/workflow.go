@@ -546,7 +546,7 @@ func (e *Engine) inspect(ctx context.Context, id string, scope *string) (RunInfo
 
 	where, args := inScope(id, scope)
 
-	err := e.db.QueryRowContext(ctx, e.q(dl,
+	err := e.db.QueryRowWriteContext(ctx, e.q(dl,
 		`SELECT id, name, input, status, attempts, last_error, wake_at, created_at, updated_at, completed_at
 		FROM {r}`+where), args...).Scan(
 		&info.ID, &info.Name, &inputStr, &status, &info.Attempts, &info.LastError,
@@ -567,7 +567,7 @@ func (e *Engine) inspect(ctx context.Context, id string, scope *string) (RunInfo
 	info.UpdatedAt = fromMS(updatedMS)
 	info.CompletedAt = fromMS(cm)
 
-	rows, err := e.db.QueryContext(ctx, e.q(dl,
+	rows, err := e.db.QueryWriteContext(ctx, e.q(dl,
 		`SELECT seq, name, kind, status, output, wake_at, created_at, completed_at
 		FROM {s} WHERE run_id = ? ORDER BY seq ASC`), id)
 	if err != nil {
@@ -660,7 +660,7 @@ func (e *Engine) list(ctx context.Context, filter ListFilter, scope *string) ([]
 
 	args = append(args, limit)
 
-	rows, err := e.db.QueryContext(ctx, e.q(dl,
+	rows, err := e.db.QueryWriteContext(ctx, e.q(dl,
 		`SELECT id, name, status, attempts, last_error, wake_at, created_at, updated_at, completed_at
 		FROM {r}`+where+` ORDER BY created_at DESC, id ASC LIMIT ?`), args...)
 	if err != nil {

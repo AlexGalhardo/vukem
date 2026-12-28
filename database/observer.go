@@ -40,16 +40,38 @@ func WithQueryObserver(obs QueryObserver) Option {
 	return func(o *openOptions) { o.obs = chainObservers(o.obs, obs) }
 }
 
+func (db *DB) observer() QueryObserver {
+	if db.parent != nil {
+		return db.parent.obs
+	}
+
+	return db.obs
+}
+
 // SetQueryObserver replaces every observer of a DB built with FromSQL or
 // Open with obs (nil, or a typed nil pointer, removes them). Call it before
 // the DB is shared between goroutines; AddQueryObserver keeps the existing
 // ones.
-func (db *DB) SetQueryObserver(obs QueryObserver) { db.obs = chainObservers(nil, obs) }
+func (db *DB) SetQueryObserver(obs QueryObserver) {
+	if db.parent != nil {
+		db.parent.SetQueryObserver(obs)
+		return
+	}
+
+	db.obs = chainObservers(nil, obs)
+}
 
 // AddQueryObserver adds obs after the DB's current observers (devtools
 // installed by App.DB keeps working next to a tracing observer). Call it
 // before the DB is shared between goroutines.
-func (db *DB) AddQueryObserver(obs QueryObserver) { db.obs = chainObservers(db.obs, obs) }
+func (db *DB) AddQueryObserver(obs QueryObserver) {
+	if db.parent != nil {
+		db.parent.AddQueryObserver(obs)
+		return
+	}
+
+	db.obs = chainObservers(db.obs, obs)
+}
 
 // queryObservers notifies each observer in order.
 type queryObservers []QueryObserver

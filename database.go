@@ -34,10 +34,25 @@ import (
 type DatabaseConfig struct {
 	// URL says where the database is; the scheme picks the driver.
 	URL string `env:"DATABASE_URL" default:"file:storage/database.sqlite"`
+	// ReadURLs lists comma-separated read replica URLs of the same dialect as
+	// DATABASE_URL; empty sends every read to DATABASE_URL.
+	ReadURLs string `env:"DB_READ_URLS"`
 	// MaxOpen is the maximum number of open connections (on SQLite, the reader pool).
 	MaxOpen int `env:"DB_MAX_OPEN" default:"10"`
 	// MaxIdle is the number of idle connections kept ready.
 	MaxIdle int `env:"DB_MAX_IDLE" default:"5"`
+}
+
+func splitReadURLs(s string) []string {
+	var out []string
+
+	for part := range strings.SplitSeq(s, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+
+	return out
 }
 
 // WithMigrations registers the application's migrations used by the migrate
@@ -86,6 +101,10 @@ func (a *App) DB() (*database.DB, error) {
 
 		for _, obs := range a.queryObservers() {
 			opts = append(opts, database.WithQueryObserver(obs))
+		}
+
+		if readURLs := splitReadURLs(cfg.ReadURLs); len(readURLs) > 0 {
+			opts = append(opts, database.WithReadReplicas(readURLs...))
 		}
 
 		db, err := database.Open(context.Background(), cfg.URL, opts...)
@@ -432,6 +451,8 @@ func (a *App) Seed(ctx context.Context) error {
 }
 
 func (a *App) runSeeders(ctx context.Context, seeders []AppSeeder) error {
+	ctx = database.WithPrimary(ctx)
+
 	for _, s := range seeders {
 		if err := s.SeedApp(ctx, a); err != nil {
 			return fmt.Errorf("seed %s: %w", seederName(s), err)

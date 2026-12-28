@@ -103,7 +103,7 @@ func NewDatabase(db *database.DB, o DatabaseOptions) (*Database, error) {
 		o.Now = time.Now
 	}
 
-	d := &Database{db: db, jobs: o.Table, failed: o.FailedTable, batches: o.BatchesTable, grace: o.Grace}
+	d := &Database{db: db.Primary(), jobs: o.Table, failed: o.FailedTable, batches: o.BatchesTable, grace: o.Grace}
 	d.now.Store(&o.Now)
 
 	return d, nil
