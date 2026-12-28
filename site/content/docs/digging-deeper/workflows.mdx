@@ -122,9 +122,42 @@ func RequestApproval(run *workflow.Run, email string) (Approval, error) {
 
 When the manager submits the approval, call `workflow.Resume(ctx, eng, token, Approval{Approved: true, By: "alice"})`.
 
+The token is what authorizes the call, so the handler of an e-mail link or a webhook may resume a run without knowing its tenant. [Tenants and users](#tenants-and-users) says who is refused.
+
 - Resume tokens are cryptographically random (`crypto/rand`), single-use, stored only as a SHA-256 hash and compared in constant time (`crypto/subtle.ConstantTimeCompare`).
 - Raw tokens are never written to the database, logs or error messages.
 - On replay after `Resume`, `Wait` returns the stored `Approval` without calling `OnToken` again.
+
+## Tenants and users
+
+A run belongs to the context that started it. `Start` stores what your [queue propagators](/docs/digging-deeper/queue#carrying-the-tenant-and-the-request-id) read, and every step runs with those values.
+
+It does not matter who wakes the run: a resume, a retry, a timer or `RecoverStalled`. With a propagator for a user id, a step after an approval still sees the user who started the flow, not the one who approved it.
+
+```go title="bootstrap/queue.go"
+err := q.Propagate(queue.Propagator{
+	Key:     "tenant",
+	Scope:   true,
+	Extract: tenantFrom, // func(context.Context) (string, bool)
+	Inject:  withTenant, // func(context.Context, string) context.Context
+})
+```
+
+A propagator with `Scope: true`, such as a tenant, also decides who reaches a run:
+
+| Caller | `Inspect`, `List`, `Cancel` | `Resume` with the token |
+| --- | --- | --- |
+| Same scope as the run | Allowed | Allowed |
+| Another scope | `ErrRunNotFound`, or an empty list | `ErrInvalidToken`; the token stays usable |
+| No scope | Only runs started without one | Allowed |
+
+For an admin panel or a support command, use `InspectUnscoped`, `ListUnscoped` and `CancelUnscoped`. Never pass them an id that a tenant sent you.
+
+If one tenant approves the run of another, resume it with a context that does not carry the tenant.
+
+<Callout type="warning" title="Register the propagators in every process">
+A process without the scoping propagator runs no step of a tenant: `RecoverStalled` and `Resume` return `queue.ErrValuesLost`, and an advance job goes to the failed jobs. Removing a scoping propagator, or changing its `Scope`, strands the runs already stored.
+</Callout>
 
 ## Determinism rules
 
@@ -137,10 +170,10 @@ Replay runs your workflow from the top and matches each step against the recorde
 ## Inspection, cancellation and recovery
 
 - `eng.Inspect(ctx, id)` returns the run summary, JSON input and every recorded step.
-- `eng.List(ctx, workflow.ListFilter{Name, Status, Limit})` lists runs newest first.
+- `eng.List(ctx, workflow.ListFilter{Name, Status, Limit})` lists the runs of the caller's scope, newest first.
 - `eng.Cancel(ctx, id)` cancels the run, invalidates open resume tokens and stops any in-process step.
 - `eng.RecoverStalled(ctx)` re-queues runs whose worker lease expired (`Options.LeaseTTL`, default 5 minutes), whose sleep wake time passed or whose wait timed out. Schedule it periodically.
-- `eng.Prune(ctx, before)` deletes terminal runs (`completed`, `failed`, `cancelled`) older than `before` along with their steps and waits.
+- `eng.PruneUnscoped(ctx, before)` deletes terminal runs (`completed`, `failed`, `cancelled`) of every scope older than `before`, along with their steps and waits.
 
 Parallel steps and workflow inboxes are intentionally not part of the first version.
 
@@ -148,5 +181,5 @@ Parallel steps and workflow inboxes are intentionally not part of the first vers
 
 <CardGroup cols="2">
 <Card title="Queues" href="/docs/digging-deeper/queue" icon="layers">Jobs, chains, batches and workers.</Card>
-<Card title="Task scheduling" href="/docs/digging-deeper/scheduler" icon="zap">Schedule RecoverStalled and Prune.</Card>
+<Card title="Task scheduling" href="/docs/digging-deeper/scheduler" icon="zap">Schedule RecoverStalled and PruneUnscoped.</Card>
 </CardGroup>

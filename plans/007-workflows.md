@@ -47,3 +47,12 @@ The largest item and the easiest to get wrong. It stays experimental in the docs
 - Replay enforces non-empty unique step names (`ErrInvalidStepName`, `ErrDuplicateStepName`) and exact `(seq, name, kind)` / history length matching (`ErrStepMismatch`, wrapping `ErrNonDeterministic`) without corrupting history.
 - Resume tokens use `<waitID>.<32-byte crypto/rand>` stored only as SHA-256 of the secret, compared with `crypto/subtle.ConstantTimeCompare`, consumed atomically (single-use), invalidated on cancel/timeout and scrubbed from errors/logs.
 - Marked experimental in package godoc, `docs/subsystems.md` and `site/content/docs/digging-deeper/workflows.mdx`. Executed on SQLite; PostgreSQL and MySQL DDL verified via `schema.Record`.
+
+## Security follow-up (2026-12-28)
+
+A review found that a run did not keep the values of the queue's propagators: `Resume` ran the flow as whoever held the token, `RecoverStalled` ran it without a tenant, and `Inspect`, `List` and `Cancel` reached the runs of every tenant.
+
+- A run now stores those values and their scope (`workflow_runs.carried`, `workflow_runs.scope`) and every advance job is dispatched with them, through the new `queue.Carry` and `queue.DispatchKindCarriedTx`.
+- `Inspect`, `List` and `Cancel` are scoped; `InspectUnscoped`, `ListUnscoped`, `CancelUnscoped` and `PruneUnscoped` (was `Prune`) are for administration.
+- `Resume` refuses a caller of another scope and accepts one without a scope. The reasons are in [docs/brainstorming.md](../docs/brainstorming.md).
+- `contrib/workflow` now needs a core release with `queue.Carried`: until then it builds only in the workspace (`modcheck` fails).

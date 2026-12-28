@@ -362,7 +362,7 @@ pruned, err := q.PruneBatches(ctx, time.Now().Add(-7*24*time.Hour))
 ```
 
 - `CancelBatch` marks the batch cancelled, drops waiting member jobs, cancels in-process running member jobs with `queue.ErrCancelled` and queues `Finally` once in-flight jobs finish.
-- `PruneBatches` deletes finished or cancelled batches older than the cutoff and never touches active ones.
+- `PruneBatches` deletes finished or cancelled batches older than the cutoff, of every scope, and never touches active ones. Call it from a scheduled task: a `ctx` with a scope is refused with `queue.ErrScopedPrune`.
 - When [scoping propagators](#carrying-the-tenant-and-the-request-id) are registered, `BatchStatus` and `CancelBatch` require the matching scope (returning `queue.ErrBatchNotFound` otherwise), and callbacks inherit the batch's propagated values.
 
 `memory`, `database` and `queue.Fake` support batches (`queue.Batcher`). `sync` runs a batch inline during `DispatchBatch` (and returns `queue.ErrBatchUnsupported` for status, cancel and prune); Redis returns `queue.ErrBatchUnsupported`. On `database`, `CreateTables` and `queue.Migrations` create `job_batches` (`queue.BatchMigrationID`); a database without the table keeps running regular jobs and refuses batches with `queue.ErrNoBatchTable`.
@@ -401,6 +401,19 @@ The database driver stores them in the `meta` column of the jobs tables:
 **A job never runs without its values.** A job dispatched with them has an id ending in `+v`. If the values are lost on the way, the job fails for good with `queue.ErrValuesLost`, and `queue:retry` leaves it in the failed jobs while it re-queues the others.
 
 **Unique jobs per tenant.** Set `Scope: true` on a value that separates jobs, such as a tenant. `queue.Unique("report")` is then one job per tenant. Leave it `false` for a request id, which would make every dispatch unique.
+
+**Work that spans several jobs.** A process that stores work and queues its next job later must not take the values of whoever wakes it. Take them once, store them, and dispatch with them:
+
+```go
+carried, err := q.Carry(ctx) // at the start
+stored, err := carried.Encode()
+
+// later, from a webhook, a scheduler or another request
+carried, err = queue.DecodeCarried(stored)
+err = q.DispatchKindCarriedTx(ctx, tx, carried, "report.page", page)
+```
+
+Compare `carried.Scope()` with the scope of a caller before you show or change the stored work. Unreadable values, or a propagator that is no longer registered, fail with `queue.ErrValuesLost` and queue nothing. [Durable workflows](/docs/digging-deeper/workflows#tenants-and-users) use this.
 
 ## Debounced jobs
 

@@ -772,7 +772,7 @@ func TestWorkflowCancelListPruneAndStartTx(t *testing.T) {
 	// Prune removes old cancelled run id1, keeps active sleeping run id2.
 	h.clk.Advance(2 * time.Hour)
 
-	pruned, err := h.eng.Prune(t.Context(), h.clk.Now().Add(-time.Hour))
+	pruned, err := h.eng.PruneUnscoped(t.Context(), h.clk.Now().Add(-time.Hour))
 	if err != nil || pruned != 1 {
 		t.Fatalf("Prune() = %d, %v, want 1", pruned, err)
 	}

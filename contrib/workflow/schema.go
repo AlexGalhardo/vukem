@@ -84,8 +84,11 @@ func tableDDL(dl database.Dialect, runs, steps, waits string) []string {
 			wake_at BIGINT NOT NULL DEFAULT 0,
 			created_at BIGINT NOT NULL,
 			updated_at BIGINT NOT NULL,
-			completed_at BIGINT NOT NULL DEFAULT 0
+			completed_at BIGINT NOT NULL DEFAULT 0,
+			scope TEXT NOT NULL DEFAULT '',
+			carried TEXT NOT NULL DEFAULT ''
 		)`,
+		`CREATE INDEX IF NOT EXISTS ` + dl.Quote(runs+"_scope_created") + ` ON {r} (scope, created_at)`,
 		`CREATE INDEX IF NOT EXISTS ` + dl.Quote(runs+"_status_lease") + ` ON {r} (status, lease_until, wake_at)`,
 		`CREATE INDEX IF NOT EXISTS ` + dl.Quote(runs+"_name_created") + ` ON {r} (name, created_at)`,
 		`CREATE TABLE IF NOT EXISTS {s} (
@@ -136,6 +139,9 @@ func mysqlTableDDL(dl database.Dialect, runs, steps, waits string) []string {
 			created_at BIGINT NOT NULL,
 			updated_at BIGINT NOT NULL,
 			completed_at BIGINT NOT NULL DEFAULT 0,
+			scope VARCHAR(64) NOT NULL,
+			carried LONGTEXT NOT NULL,
+			INDEX ` + dl.Quote(runs+"_scope_created") + ` (scope, created_at),
 			INDEX ` + dl.Quote(runs+"_status_lease") + ` (status, lease_until, wake_at),
 			INDEX ` + dl.Quote(runs+"_name_created") + ` (name, created_at)
 		)`,

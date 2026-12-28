@@ -79,9 +79,8 @@ func (q *Queue) propagatorList() []Propagator {
 // the scope: the keys and values of those that scope uniqueness, by key.
 func (q *Queue) extractMeta(ctx context.Context) (map[string]string, []string, error) {
 	var (
-		meta   map[string]string
-		scoped []string
-		size   int
+		meta map[string]string
+		size int
 	)
 
 	for _, p := range q.propagatorList() {
@@ -96,10 +95,6 @@ func (q *Queue) extractMeta(ctx context.Context) (map[string]string, []string, e
 
 		meta[p.Key] = v
 		size += len(p.Key) + len(v)
-
-		if p.Scope {
-			scoped = append(scoped, p.Key)
-		}
 	}
 
 	if size > MaxMetaBytes {
@@ -107,14 +102,27 @@ func (q *Queue) extractMeta(ctx context.Context) (map[string]string, []string, e
 			slices.Sorted(maps.Keys(meta)))
 	}
 
-	slices.Sort(scoped)
+	return meta, q.scopeOf(meta), nil
+}
 
-	scope := make([]string, 0, 2*len(scoped))
-	for _, key := range scoped {
+// scopeOf returns the keys and values of meta whose propagator scopes, by key.
+func (q *Queue) scopeOf(meta map[string]string) []string {
+	var keys []string
+
+	for _, p := range q.propagatorList() {
+		if _, ok := meta[p.Key]; ok && p.Scope {
+			keys = append(keys, p.Key)
+		}
+	}
+
+	slices.Sort(keys)
+
+	scope := make([]string, 0, 2*len(keys))
+	for _, key := range keys {
 		scope = append(scope, key, meta[key])
 	}
 
-	return meta, scope, nil
+	return scope
 }
 
 // valuesSuffix ends the id of a job that was dispatched with values. The id is the one field every release and every
@@ -124,6 +132,7 @@ const valuesSuffix = "+v"
 
 // ErrValuesLost is the failure of a job that was dispatched with propagated values and no longer has them. It is
 // permanent: the job stays in the failed jobs and [Database.Retry] refuses it. Dispatch the work again instead.
+// [Queue.DispatchKindCarriedTx] and [DecodeCarried] return it for values that can no longer be restored.
 var ErrValuesLost = errors.New("queue: the job lost its propagated values")
 
 // markValues records in id that the job has values.

@@ -130,6 +130,7 @@ var (
 	ErrBatchNotFound    = errors.New("queue: batch not found")
 	ErrBatchOption      = errors.New("queue: Unique and Debounce do not apply to a batch, and jobs cannot be nil")
 	ErrNoBatchTable     = errors.New("queue: the job_batches table is missing: run the queue migration")
+	ErrScopedPrune      = errors.New("queue: PruneBatches deletes the batches of every scope: call it without one")
 )
 
 // errBatchCancelled is the context cause set when CancelBatch stops an
@@ -222,9 +223,9 @@ func BatchIDFrom(ctx context.Context) (string, bool) {
 	return s.batchID, true
 }
 
-// batchScope returns a canonical, unambiguous scope string from scoping
+// hashScope returns a canonical, unambiguous scope string from scoping
 // propagator key-value pairs, or "" when none are present.
-func batchScope(scope []string) string {
+func hashScope(scope []string) string {
 	if len(scope) == 0 {
 		return ""
 	}
@@ -325,7 +326,7 @@ func (q *Queue) prepareBatch(ctx context.Context, b Batch, opts []Option) (*prep
 		rec: &BatchRecord{
 			ID:            id,
 			Name:          b.Name,
-			Scope:         batchScope(scopeParts),
+			Scope:         hashScope(scopeParts),
 			Total:         len(b.Jobs),
 			AllowFailures: b.AllowFailures,
 			Meta:          meta,
@@ -573,7 +574,7 @@ func (q *Queue) callerScope(ctx context.Context) (string, error) {
 		return "", err
 	}
 
-	return batchScope(scopeParts), nil
+	return hashScope(scopeParts), nil
 }
 
 // BatchStatus returns the current status of the batch id. When scoping
@@ -628,10 +629,22 @@ func (q *Queue) CancelBatch(ctx context.Context, id string) error {
 // PruneBatches deletes finished or cancelled batches whose completion or
 // cancellation time is before before, returning how many were deleted. Active
 // batches are never pruned. A zero cutoff prunes nothing.
+//
+// It is maintenance over the batches of every scope, so a ctx that has a scope
+// ([Propagator].Scope), such as a tenant's request, fails with [ErrScopedPrune].
 func (q *Queue) PruneBatches(ctx context.Context, before time.Time) (int64, error) {
 	b, ok := q.driver.(Batcher)
 	if !ok {
 		return 0, ErrBatchUnsupported
+	}
+
+	scope, err := q.callerScope(ctx)
+	if err != nil {
+		return 0, err
+	}
+
+	if scope != "" {
+		return 0, ErrScopedPrune
 	}
 
 	if before.IsZero() {

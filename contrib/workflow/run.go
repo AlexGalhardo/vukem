@@ -43,6 +43,8 @@ type Run struct {
 	id         string
 	name       string
 	leaseOwner string
+	// carried are the values stored on the run, for the jobs it queues.
+	carried    queue.Carried
 	history    []recordedStep
 	cursor     int
 	seenNames  map[string]struct{}
@@ -277,8 +279,7 @@ func (r *Run) Sleep(name string, d time.Duration) error {
 			return err
 		}
 
-		return r.engine.queue.DispatchKindTx(r.ctx, tx, advanceJobKind, advancePayload{RunID: r.id},
-			queue.OnQueue(r.engine.queueName), queue.Delay(d))
+		return r.engine.dispatch(r.ctx, tx, r.carried, r.id, queue.Delay(d))
 	}); err != nil {
 		return err
 	}
@@ -416,8 +417,7 @@ func Wait[T any](r *Run, name string, opts WaitOptions) (T, error) {
 		}
 
 		if opts.Timeout > 0 {
-			if err := r.engine.queue.DispatchKindTx(r.ctx, tx, advanceJobKind, advancePayload{RunID: r.id},
-				queue.OnQueue(r.engine.queueName), queue.Delay(opts.Timeout)); err != nil {
+			if err := r.engine.dispatch(r.ctx, tx, r.carried, r.id, queue.Delay(opts.Timeout)); err != nil {
 				return err
 			}
 		}
@@ -545,6 +545,12 @@ func (r *Run) rollbackUnconsumedWait(seq int, waitID string) (alreadyConsumed bo
 // Tokens are single-use, stored as SHA-256 hashes and verified in constant
 // time. Invalid, already-used, expired or cancelled-run tokens fail closed
 // without echoing the token value.
+//
+// The token is what authorizes, so a ctx without a scope resumes any run: the
+// handler of an e-mail link or a webhook. A ctx with a scope, such as the
+// request of a signed-in tenant, is refused with [ErrInvalidToken] on the run of
+// another scope, and the token stays usable. Either way the run goes on with the
+// values stored on it, never with those of ctx.
 func Resume[T any](ctx context.Context, e *Engine, token string, payload T) error {
 	if e == nil {
 		return errors.New("workflow: engine is required")
@@ -562,6 +568,11 @@ func Resume[T any](ctx context.Context, e *Engine, token string, payload T) erro
 
 	wantHash := sha256Hex(secret)
 	nowMS := e.clock().UnixMilli()
+
+	caller, err := e.callerScope(ctx)
+	if err != nil {
+		return err
+	}
 
 	return e.db.Tx(ctx, func(tx *database.Tx) error {
 		dl := tx.Dialect()
@@ -592,22 +603,28 @@ func Resume[T any](ctx context.Context, e *Engine, token string, payload T) erro
 			return ErrInvalidToken
 		}
 
+		var runStatus, scope, stored string
+		if err := tx.QueryRowContext(ctx, e.q(dl,
+			`SELECT status, scope, carried FROM {r} WHERE id = ?`+lock), runID).
+			Scan(&runStatus, &scope, &stored); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrRunNotFound
+			}
+
+			return err
+		}
+
+		// Before anything that would tell a stranger the state of the wait.
+		if caller != "" && scope != "" && caller != scope {
+			return ErrInvalidToken
+		}
+
 		if consumedAt > 0 {
 			return ErrTokenUsed
 		}
 
 		if expiresAt > 0 && nowMS >= expiresAt {
 			return ErrWaitTimeout
-		}
-
-		var runStatus string
-		if err := tx.QueryRowContext(ctx, e.q(dl,
-			`SELECT status FROM {r} WHERE id = ?`+lock), runID).Scan(&runStatus); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrRunNotFound
-			}
-
-			return err
 		}
 
 		if Status(runStatus).Terminal() {
@@ -638,8 +655,12 @@ func Resume[T any](ctx context.Context, e *Engine, token string, payload T) erro
 			return err
 		}
 
-		return e.queue.DispatchKindTx(ctx, tx, advanceJobKind, advancePayload{RunID: runID},
-			queue.OnQueue(e.queueName))
+		carried, err := restore(scope, stored)
+		if err != nil {
+			return err
+		}
+
+		return e.dispatch(ctx, tx, carried, runID)
 	})
 }
 
@@ -818,7 +839,51 @@ func (e *Engine) cancelActive(runID string) {
 	}
 }
 
+// identify returns the values stored on run id, after checking that the job's
+// context has them: a step never runs as anyone but the run. The scope and the
+// values of a run never change, so they are read without its lease.
+func (e *Engine) identify(ctx context.Context, id string) (queue.Carried, bool, error) {
+	var scope, stored string
+
+	err := e.db.QueryRowWriteContext(ctx, e.q(e.db.Dialect(), `SELECT scope, carried FROM {r} WHERE id = ?`), id).
+		Scan(&scope, &stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return queue.Carried{}, false, nil
+	}
+
+	if err != nil {
+		return queue.Carried{}, false, err
+	}
+
+	carried, err := restore(scope, stored)
+	if err != nil {
+		return queue.Carried{}, false, e.db.Tx(ctx, func(tx *database.Tx) error {
+			return e.failUnreadableTx(ctx, tx, id, err)
+		})
+	}
+
+	job, err := e.callerScope(ctx)
+	if err != nil {
+		return queue.Carried{}, false, err
+	}
+
+	if job != scope {
+		// Either this process misses a propagator or the job is not the
+		// engine's. The job fails and the run stays as it is: queue:retry or
+		// RecoverStalled take it up again.
+		return queue.Carried{}, false, fmt.Errorf("workflow: run %s: the job does not have its scope: %w: %w",
+			id, queue.ErrValuesLost, queue.ErrPermanent)
+	}
+
+	return carried, true, nil
+}
+
 func (e *Engine) handleAdvance(ctx context.Context, p advancePayload) error {
+	carried, ok, err := e.identify(ctx, p.RunID)
+	if !ok {
+		return err
+	}
+
 	claim, err := e.acquireLease(ctx, p.RunID)
 	if errors.Is(err, ErrRunNotFound) || errors.Is(err, errLeaseBusy) {
 		return nil
@@ -848,6 +913,7 @@ func (e *Engine) handleAdvance(ctx context.Context, p advancePayload) error {
 		id:         p.RunID,
 		name:       claim.name,
 		leaseOwner: claim.owner,
+		carried:    carried,
 		history:    claim.history,
 		seenNames:  map[string]struct{}{},
 	}
@@ -888,7 +954,7 @@ func (e *Engine) handleAdvance(ctx context.Context, p advancePayload) error {
 		return e.failRun(ctx, p.RunID, claim.owner, attempts, runErr)
 	}
 
-	return e.retryRun(ctx, p.RunID, claim.owner, attempts, runErr)
+	return e.retryRun(ctx, run, attempts, runErr)
 }
 
 func (e *Engine) invoke(fn func(*Run, json.RawMessage) error, run *Run, input json.RawMessage) (err error) {
@@ -954,7 +1020,8 @@ func (e *Engine) failRun(ctx context.Context, runID, owner string, attempts int,
 	return err
 }
 
-func (e *Engine) retryRun(ctx context.Context, runID, owner string, attempts int, runErr error) error {
+func (e *Engine) retryRun(ctx context.Context, run *Run, attempts int, runErr error) error {
+	runID, owner := run.id, run.leaseOwner
 	now := e.clock()
 	delay := max(e.backoff(attempts), 0)
 	wakeMS := now.Add(delay).UnixMilli()
@@ -975,8 +1042,7 @@ func (e *Engine) retryRun(ctx context.Context, runID, owner string, attempts int
 			return err
 		}
 
-		return e.queue.DispatchKindTx(ctx, tx, advanceJobKind, advancePayload{RunID: runID},
-			queue.OnQueue(e.queueName), queue.Delay(delay))
+		return e.dispatch(ctx, tx, run.carried, runID, queue.Delay(delay))
 	})
 	if errors.Is(err, ErrLeaseLost) || errors.Is(err, ErrRunCancelled) {
 		return nil
