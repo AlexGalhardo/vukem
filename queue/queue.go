@@ -9,8 +9,9 @@
 //
 //	err := q.Dispatch(ctx, SendInvoice{OrderID: 1}, queue.OnQueue("billing"), queue.Delay(5*time.Minute))
 //
-// A handler whose failure retrying cannot fix wraps [ErrPermanent] to skip
-// its remaining retries; [AttemptFrom] tells it which attempt it is on and
+// A handler that knows when to try again returns [RetryAfter]. One whose
+// failure retrying cannot fix wraps [ErrPermanent] to skip its remaining
+// retries; [AttemptFrom] tells it which attempt it is on and
 // whether that is the last one.
 //
 // Payloads are JSON. Drivers store messages: Sync runs jobs inline, Memory
@@ -624,12 +625,17 @@ func (q *Queue) process(runCtx, ctx context.Context, m *Message, interrupted fun
 		return settle(q.driver.Fail)
 	}
 
-	backoff := defaults().backoff
-	if ok && h.opts.backoff != nil {
-		backoff = h.opts.backoff
+	delay, asked := retryDelay(err)
+	if !asked {
+		backoff := defaults().backoff
+		if ok && h.opts.backoff != nil {
+			backoff = h.opts.backoff
+		}
+
+		delay = backoff(m.Attempts)
 	}
 
-	m.AvailableAt = q.clock().UTC().Add(backoff(m.Attempts))
+	m.AvailableAt = q.clock().UTC().Add(delay)
 	log.WarnContext(ctx, "job will be retried", "at", m.AvailableAt)
 
 	return settle(q.driver.Release)

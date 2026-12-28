@@ -194,3 +194,11 @@ Both are listed in the [1.0 upgrade guide](../upgrade/1.0.md):
 - `drivers/*` and `contrib/*`: no API changes since their tags.
 
 Regenerate it with `task api:check -- -major v0 -head v1.0.0 -report docs/api/apidiff-v0.20.1-to-v1.0.0.md`.
+
+## Added after the review
+
+Exported identifiers added after the inventory above, each additive under the [stability policy](../stability.md).
+
+| Package | Identifiers | Purpose |
+| --- | --- | --- |
+| `queue` | `RetryAfter`, `RetryAfterError`, `MaxRetryAfter` | A handler chooses the delay of its next attempt |

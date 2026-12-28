@@ -12,6 +12,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,6 +40,18 @@ func Run(t *testing.T, d queue.Driver, o Options) {
 	t.Helper()
 
 	ctx := t.Context()
+
+	// The suite's queue reads the same clock as the driver, so the delays it computes are relative to it.
+	var advanced atomic.Int64
+
+	now := func() time.Time { return time.Now().Add(time.Duration(advanced.Load())) }
+
+	if advance := o.Advance; advance != nil {
+		o.Advance = func(d time.Duration) {
+			advanced.Add(int64(d))
+			advance(d)
+		}
+	}
 
 	var (
 		mu   sync.Mutex
@@ -292,6 +305,10 @@ func Run(t *testing.T, d queue.Driver, o Options) {
 				}
 			})
 		}
+	})
+
+	t.Run("RetryAfterDelaysTheRelease", func(t *testing.T) {
+		testRetryAfter(t, d, o, now)
 	})
 
 	// A driver is a queue.Uniquer or it refuses Unique; either way it never stores a duplicate silently.
