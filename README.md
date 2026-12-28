@@ -1,7 +1,7 @@
 
 <div align="center">
 
-<a href="https://vukem.dev/" target="_blank" rel="noopener noreferrer">
+<a href="https://alexgalhardo.github.io/vukem/" target="_blank" rel="noopener noreferrer">
   <img src="site/src/assets/logo.svg" alt="Vukem gopher" width="400" height="250">
 </a>
 
@@ -25,7 +25,7 @@
 
 | Area | What you get |
 | --- | --- |
-| **World-Class DX Docs Website** | <ul><li><a href="https://vukem.dev">https://vukem.dev</a></li></ul> |
+| **World-Class DX Docs Website** | <ul><li><a href="https://alexgalhardo.github.io/vukem">https://alexgalhardo.github.io/vukem</a></li></ul> |
 | **HTTP** | <ul><li>`net/http`-native router with named routes, resources, groups and host-only groups (`Group.Only`)</li><li>Middleware is `func(http.Handler) http.Handler` and its default order is fixed by a test</li><li>Request-log attributes (`web.AddLogAttrs`, matched route)</li><li>`route:list` with method, path and name filters</li><li>HTTP/3 (`contrib/http3`)</li></ul> |
 | **Validation** | <ul><li>Zod-style typed schemas (`z`) for every input, including files</li><li>Generic `Slice`/`Map`</li><li>Unions and discriminated unions</li><li>Literals and tuples</li><li>Recursive schemas (`Lazy`)</li><li>`Pick`/`Omit`/`Partial`/`Extend`</li><li>String formats, codecs and brands</li><li>Cross-field rules and issues with stable codes</li><li>Exportable as JSON Schema, TypeScript and Zod</li></ul> |
 | **Database** | <ul><li>SQLite built in</li><li>PostgreSQL and MySQL/MariaDB driver modules</li><li>MongoDB</li><li>Experimental Turso driver (a local file synced with Turso Cloud)</li><li>SQL-first ORM with a generic query builder</li><li>Relations, joins, aggregates and subqueries</li><li>Upsert and typed raw SQL</li><li>`UpdateOnly` and `OrWhere*`</li><li>Dialect capabilities and conflict errors (409)</li><li>Typed column references (`codegen:models`)</li><li>Savepoints and optimistic locking (`orm:"version"`)</li><li>Encrypted columns, factories and seeders</li><li>Migrations with SQLite table rebuilds</li><li>`Column.Change`</li><li>Schema inspection (`schema.Inspect`)</li><li>`migrate:check`, `migrate:diff` and `db:pull`</li></ul> |

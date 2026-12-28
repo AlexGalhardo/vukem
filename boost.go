@@ -27,7 +27,7 @@ import (
 
 const (
 	mcpLatestVersion = "2025-06-18"
-	boostDocsURL     = "https://vukem.dev/llms-full.txt"
+	boostDocsURL     = "https://alexgalhardo.github.io/vukem/llms-full.txt"
 	boostMaxRows     = 100
 )
 

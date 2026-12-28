@@ -6,7 +6,7 @@ import (
 )
 
 // docs is the documentation site the generated project is pointed at.
-const docs = "https://vukem.dev/docs"
+const docs = "https://alexgalhardo.github.io/vukem/docs"
 
 // nextSteps is the handover: every step a new project needs before it is
 // deployed, each with the page that explains it. The README lists every

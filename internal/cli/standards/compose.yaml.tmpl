@@ -7,7 +7,7 @@
 # Open http://localhost:3000 for the app and http://localhost:8025 for the
 # mail catcher, which holds every email the app sends.
 #
-# https://vukem.dev/docs/deployment/docker-and-railway
+# https://alexgalhardo.github.io/vukem/docs/deployment/docker-and-railway
 name: {{.Name}}
 
 services:
@@ -54,7 +54,7 @@ services:
   # bootstrap/app.go with vukem.WithDatabaseDrivers(postgres.Driver()),
   # importing github.com/AlexGalhardo/vukem/drivers/postgres, and run
   # go get github.com/AlexGalhardo/vukem/drivers/postgres && go mod tidy
-  # (https://vukem.dev/docs/database/overview).
+  # (https://alexgalhardo.github.io/vukem/docs/database/overview).
   postgres:
     image: postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
     profiles: [postgres]

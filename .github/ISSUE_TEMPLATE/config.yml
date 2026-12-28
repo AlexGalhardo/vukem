@@ -4,5 +4,5 @@ contact_links:
     url: https://github.com/AlexGalhardo/vukem/security/advisories/new
     about: Report vulnerabilities privately, never in public issues.
   - name: Documentation
-    url: https://vukem.dev/docs
+    url: https://alexgalhardo.github.io/vukem/docs
     about: Guides, reference and tutorials. Check here before opening a question.

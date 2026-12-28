@@ -277,7 +277,7 @@ vukem key:rotate
 APP_KEY rotated in .env; the old key is now first in APP_PREVIOUS_KEYS.
 Restart the app. Remove the old key from APP_PREVIOUS_KEYS once the
 sessions and links it signed have expired and encrypted columns are
-re-saved (https://vukem.dev/docs/security/encryption).
+re-saved (https://alexgalhardo.github.io/vukem/docs/security/encryption).
 ```
 
 `key:rotate` writes `.env` atomically (a crash never leaves it half written), keeps comments, `export` and CRLF line endings, never prints a key, and refuses to run when `.env` or `APP_KEY` is missing, or when `APP_KEY` or an entry already in `APP_PREVIOUS_KEYS` is invalid. With more than three previous keys it warns that each one can still forge sessions and signed links.

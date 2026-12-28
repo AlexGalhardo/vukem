@@ -19,7 +19,7 @@ body:
     id: page
     attributes:
       label: Page URL or file path
-      placeholder: https://vukem.dev/docs/...
+      placeholder: https://alexgalhardo.github.io/vukem/docs/...
     validations:
       required: true
   - type: textarea
