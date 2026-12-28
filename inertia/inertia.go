@@ -149,6 +149,7 @@ type Page struct {
 	RescuedProps     []string               `json:"rescuedProps,omitempty"`
 	SharedProps      []string               `json:"sharedProps,omitempty"`
 	OnceProps        map[string]onceMeta    `json:"onceProps,omitempty"`
+	LiveProps        map[string]liveMeta    `json:"liveProps,omitempty"`
 	Flash            map[string]any         `json:"flash,omitempty"`
 }
 
@@ -511,6 +512,7 @@ func (st *state) page(c *web.Ctx, component string, props Props) (*Page, error) 
 		DeferredProps:  rs.deferred,
 		RescuedProps:   rs.rescued,
 		OnceProps:      rs.onceProps,
+		LiveProps:      rs.liveProps,
 	}
 
 	pageFlags(c, st, p)

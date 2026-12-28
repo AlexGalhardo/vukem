@@ -26,10 +26,10 @@ const (
 )
 
 // Prop is a page prop with protocol behaviour (optional, always, deferred,
-// merged, once, scroll). Build one with Optional, Always, Defer, Merge,
-// DeepMerge, Once or Scroll and refine it with its methods. The wrapped
-// value may be a func(context.Context) (any, error), resolved only when the
-// prop is sent.
+// merged, once, scroll, live). Build one with Optional, Always, Defer,
+// Merge, DeepMerge, Once, Scroll or Live and refine it with its methods.
+// The wrapped value may be a func(context.Context) (any, error), resolved
+// only when the prop is sent.
 type Prop struct {
 	value any
 	kind  propKind
@@ -50,6 +50,9 @@ type Prop struct {
 
 	scroll  *ScrollMeta
 	wrapper string
+
+	live         []liveListener
+	liveThrottle int64
 }
 
 // ScrollMeta describes the paginator cursor of a scroll prop.
@@ -80,6 +83,16 @@ func DeepMerge(value any) *Prop { return &Prop{value: value, merge: true, deepMe
 
 // Once resolves the prop once and lets the client reuse it on later pages.
 func Once(value any) *Prop { return &Prop{value: value, once: true} }
+
+// Live marks the prop to reload whenever any of events is broadcast on
+// channel. Channel names use package broadcast's prefix convention:
+// "private-orders.1" becomes type "private" with name "orders.1",
+// "presence-room.1" becomes "presence" with name "room.1", and any other
+// name is "public". Broadcast events carry no prop payload; the client
+// performs a partial reload through the route and its authorization checks.
+func Live(value any, channel string, events ...string) *Prop {
+	return (&Prop{value: value}).Live(channel, events...)
+}
 
 // Scroll is an infinite-scroll prop: its wrapper array ("data") is merged
 // and meta describes the pages around it.
@@ -185,6 +198,100 @@ func (p *Prop) Until(t time.Time) *Prop {
 // Wrapper sets the key of a scroll prop's item array (default "data").
 func (p *Prop) Wrapper(key string) *Prop { p.wrapper = key; return p }
 
+// Live registers a channel and event list that trigger a client-side
+// partial reload of this prop. Call it again to listen on additional
+// channels, or chain it onto Defer, Optional, Merge or Once.
+func (p *Prop) Live(channel string, events ...string) *Prop {
+	ch, ok := parseLiveChannel(channel)
+	if !ok {
+		return p
+	}
+
+	clean := cleanLiveEvents(events)
+	if len(clean) == 0 {
+		return p
+	}
+
+	for i := range p.live {
+		if p.live[i].Channel == ch {
+			for _, ev := range clean {
+				if !slices.Contains(p.live[i].Events, ev) {
+					p.live[i].Events = append(p.live[i].Events, ev)
+				}
+			}
+
+			return p
+		}
+	}
+
+	p.live = append(p.live, liveListener{Channel: ch, Events: clean})
+
+	return p
+}
+
+// Throttle sets the minimum interval between client-side partial reloads
+// triggered by live events, collapsing bursts into one reload (serialized
+// as milliseconds in liveProps). Zero or negative clears the throttle.
+func (p *Prop) Throttle(d time.Duration) *Prop {
+	if d <= 0 {
+		p.liveThrottle = 0
+		return p
+	}
+
+	ms := d.Milliseconds()
+	if ms == 0 {
+		ms = 1
+	}
+
+	p.liveThrottle = ms
+
+	return p
+}
+
+type liveChannel struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+}
+
+type liveListener struct {
+	Channel liveChannel `json:"channel"`
+	Events  []string    `json:"events"`
+}
+
+type liveMeta struct {
+	Listeners []liveListener `json:"listeners"`
+	Throttle  int64          `json:"throttle,omitempty"`
+}
+
+func parseLiveChannel(channel string) (liveChannel, bool) {
+	channel = strings.TrimSpace(channel)
+
+	var ch liveChannel
+
+	switch {
+	case strings.HasPrefix(channel, "private-"):
+		ch = liveChannel{Name: strings.TrimPrefix(channel, "private-"), Type: "private"}
+	case strings.HasPrefix(channel, "presence-"):
+		ch = liveChannel{Name: strings.TrimPrefix(channel, "presence-"), Type: "presence"}
+	default:
+		ch = liveChannel{Name: channel, Type: "public"}
+	}
+
+	return ch, ch.Name != ""
+}
+
+func cleanLiveEvents(events []string) []string {
+	out := make([]string, 0, len(events))
+
+	for _, ev := range events {
+		if ev = strings.TrimSpace(ev); ev != "" && !slices.Contains(out, ev) {
+			out = append(out, ev)
+		}
+	}
+
+	return out
+}
+
 type onceMeta struct {
 	Prop      string `json:"prop"`
 	ExpiresAt *int64 `json:"expiresAt"`
@@ -217,6 +324,7 @@ type resolver struct {
 	matchOn   []string
 	scroll    map[string]scrollEntry
 	onceProps map[string]onceMeta
+	liveProps map[string]liveMeta
 }
 
 func splitHeader(v string) []string {
@@ -404,10 +512,13 @@ func (r *resolver) excludeFromFirstLoad(p *Prop, path string) bool {
 
 		r.collectMerge(p, path)
 		r.collectOnce(p, path)
+		r.collectLive(p, path)
 
 		return true
 	case r.inertia && r.loadedByClient(p, path):
 		r.collectOnce(p, path)
+		r.collectLive(p, path)
+
 		return true
 	}
 
@@ -443,6 +554,7 @@ func (r *resolver) collect(p *Prop, path string) {
 	}
 
 	r.collectOnce(p, path)
+	r.collectLive(p, path)
 }
 
 func (r *resolver) collectMerge(p *Prop, path string) {
@@ -493,6 +605,26 @@ func (r *resolver) collectOnce(p *Prop, path string) {
 	}
 
 	r.onceProps[cmpOr(p.onceKey, path)] = onceMeta{Prop: path, ExpiresAt: p.expiresAt}
+}
+
+func (r *resolver) collectLive(p *Prop, path string) {
+	if len(p.live) == 0 || (r.partial && !r.inMetadata(path)) {
+		return
+	}
+
+	if r.liveProps == nil {
+		r.liveProps = map[string]liveMeta{}
+	}
+
+	listeners := make([]liveListener, len(p.live))
+	for i, l := range p.live {
+		listeners[i] = liveListener{Channel: l.Channel, Events: slices.Clone(l.Events)}
+	}
+
+	r.liveProps[path] = liveMeta{
+		Listeners: listeners,
+		Throttle:  p.liveThrottle,
+	}
 }
 
 // pathRequested is the partial reload filter: path is in (or leads to, or
