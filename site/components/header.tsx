@@ -10,6 +10,7 @@ import { Providers } from "@/components/providers";
 import type { NavGroup } from "@/lib/content";
 import { t } from "@/lib/ui-text";
 import { site } from "@/lib/site";
+import { sitePath } from "@/lib/site-path";
 
 // The dialog and its fuzzy matcher load on the first open, not with the header.
 const SearchDialog = lazy(() => import("@/components/search-dialog").then((m) => ({ default: m.SearchDialog })));
@@ -86,7 +87,7 @@ export function Header({ groupsByVersion }: { groupsByVersion: Record<string, Na
             {t.docs}
           </Link>
           <a
-            href="/llms.txt"
+            href={sitePath("/llms.txt")}
             target="_blank"
             rel="noreferrer"
             className="hidden h-8 items-center rounded-lg px-2.5 text-sm font-medium text-muted transition-colors hover:bg-hover hover:text-fg sm:inline-flex"

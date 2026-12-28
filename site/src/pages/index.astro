@@ -3,6 +3,7 @@ import Base from "../layouts/Base.astro";
 import { CopyButton } from "@/components/copy-button";
 import { highlight } from "@/lib/highlight";
 import { commands, copyText, highlights, richText, tabs, type TabFile } from "@/lib/landing";
+import { sitePath } from "@/lib/site-path";
 
 const kindNames = { go: "Go", html: "HTML", tsx: "React", json: "JSON", protobuf: "Protobuf", bash: "Terminal" } as const;
 
@@ -52,7 +53,7 @@ const panels = await Promise.all(
 					))}
 				</ul>
 				<div class="mt-3 flex flex-wrap items-center gap-2">
-					<a href="/docs/quick-start" class="inline-flex min-h-9 items-center gap-2 rounded-lg bg-fg px-4 py-1.5 text-sm font-semibold text-bg transition hover:opacity-80">Read the quick start <span aria-hidden="true">→</span></a>
+					<a href={sitePath("/docs/quick-start")} class="inline-flex min-h-9 items-center gap-2 rounded-lg bg-fg px-4 py-1.5 text-sm font-semibold text-bg transition hover:opacity-80">Read the quick start <span aria-hidden="true">→</span></a>
 				</div>
 			</section>
 
@@ -92,7 +93,7 @@ const panels = await Promise.all(
 
 		<footer class="mx-auto flex w-full max-w-[calc(var(--container-site)-3rem)] shrink-0 flex-wrap items-center justify-between gap-x-5 gap-y-1 text-[.7rem] text-faint">
 			<span>© {new Date().getFullYear()} Vukem. Go Gopher by Renee French, <a href="https://creativecommons.org/licenses/by/4.0/" class="underline underline-offset-2 hover:text-fg">CC BY 4.0</a>.</span>
-			<nav class="flex gap-4" aria-label="Footer"><a href="/docs/introduction" class="hover:text-fg">Documentation</a><a href="/changelog" class="hover:text-fg">Changelog</a><a href="https://github.com/AlexGalhardo/vukem/issues/new/choose" class="hover:text-fg">Report a bug</a><a href="https://github.com/AlexGalhardo/vukem/blob/main/.github/CONTRIBUTING.md" class="hover:text-fg">Contribute</a><a href="https://github.com/AlexGalhardo/vukem" target="_blank" rel="noreferrer" class="hover:text-fg">GitHub</a></nav>
+			<nav class="flex gap-4" aria-label="Footer"><a href={sitePath("/docs/introduction")} class="hover:text-fg">Documentation</a><a href={sitePath("/changelog")} class="hover:text-fg">Changelog</a><a href="https://github.com/AlexGalhardo/vukem/issues/new/choose" class="hover:text-fg">Report a bug</a><a href="https://github.com/AlexGalhardo/vukem/blob/main/.github/CONTRIBUTING.md" class="hover:text-fg">Contribute</a><a href="https://github.com/AlexGalhardo/vukem" target="_blank" rel="noreferrer" class="hover:text-fg">GitHub</a></nav>
 		</footer>
 
 		<div id="tip-pop" aria-hidden="true" hidden></div>
