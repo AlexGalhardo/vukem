@@ -139,6 +139,18 @@ func unwrapMessage(m *Message) (kind string, payload json.RawMessage, env *envel
 	return kind, env.Payload, env, nil
 }
 
+// unwrapDisplay returns the user-facing kind and payload of a chain, batch or plain message.
+func unwrapDisplay(m *Message) (kind string, payload json.RawMessage, err error) {
+	if strings.HasPrefix(m.Kind, batchPrefix) {
+		kind, payload, _, err = unwrapBatchMessage(m)
+		return kind, payload, err
+	}
+
+	kind, payload, _, err = unwrapMessage(m)
+
+	return kind, payload, err
+}
+
 // chains reports whether the driver can store followers atomically.
 func (q *Queue) chains() bool {
 	_, ok := q.driver.(Chainer)

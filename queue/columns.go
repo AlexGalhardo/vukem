@@ -112,6 +112,14 @@ func (d *Database) ensureOptional(ctx context.Context, dl database.Dialect) {
 				"err", err)
 		}
 	}
+
+	for _, stmt := range batchTableDDL(dl, d.batches) {
+		if _, err := d.db.ExecContext(ctx, stmt); err != nil {
+			slog.WarnContext(ctx, "queue: job batches need the job_batches table; run the queue migration",
+				"err", err)
+			break
+		}
+	}
 }
 
 // scanRow reads the current row of rows by column name, so a table with more or fewer optional columns than this

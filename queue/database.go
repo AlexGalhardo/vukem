@@ -23,11 +23,12 @@ import (
 // reserved again once its timeout plus a grace period has passed: delivery
 // is at least once, so handlers should be idempotent.
 type Database struct {
-	db     *database.DB
-	jobs   string
-	failed string
-	grace  time.Duration
-	now    atomic.Pointer[func() time.Time]
+	db      *database.DB
+	jobs    string
+	failed  string
+	batches string
+	grace   time.Duration
+	now     atomic.Pointer[func() time.Time]
 	// reserved maps each *Message handed out by Pop to its reserved_at,
 	// so a worker that ran past its timeout cannot settle the job after
 	// another worker re-reserved it.
@@ -52,6 +53,8 @@ type DatabaseOptions struct {
 	Table string
 	// FailedTable holds failed jobs (default "failed_jobs").
 	FailedTable string
+	// BatchesTable holds job batches (default "job_batches").
+	BatchesTable string
 	// Grace is added to a job's timeout before an abandoned reservation is
 	// taken over (default 1 minute).
 	Grace time.Duration
@@ -63,14 +66,16 @@ type DatabaseOptions struct {
 var identRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // tableNames returns o's table names with the defaults filled in.
-func tableNames(o DatabaseOptions) (jobs, failed string) {
-	return cmp.Or(o.Table, DefaultTable), cmp.Or(o.FailedTable, DefaultFailedTable)
+func tableNames(o DatabaseOptions) (jobs, failed, batches string) {
+	return cmp.Or(o.Table, DefaultTable),
+		cmp.Or(o.FailedTable, DefaultFailedTable),
+		cmp.Or(o.BatchesTable, DefaultBatchesTable)
 }
 
 // checkTables rejects names that are not plain identifiers: they are
 // interpolated into SQL, values never are.
-func checkTables(jobs, failed string) error {
-	for _, t := range []string{jobs, failed} {
+func checkTables(names ...string) error {
+	for _, t := range names {
 		if !identRe.MatchString(t) {
 			return fmt.Errorf("queue: invalid table name %q", t)
 		}
@@ -82,13 +87,13 @@ func checkTables(jobs, failed string) error {
 // NewDatabase returns a database driver; call CreateTables (or a
 // migration with the same schema) before use.
 func NewDatabase(db *database.DB, o DatabaseOptions) (*Database, error) {
-	o.Table, o.FailedTable = tableNames(o)
+	o.Table, o.FailedTable, o.BatchesTable = tableNames(o)
 
 	if o.Grace <= 0 {
 		o.Grace = time.Minute
 	}
 
-	if err := checkTables(o.Table, o.FailedTable); err != nil {
+	if err := checkTables(o.Table, o.FailedTable, o.BatchesTable); err != nil {
 		return nil, err
 	}
 
@@ -96,7 +101,7 @@ func NewDatabase(db *database.DB, o DatabaseOptions) (*Database, error) {
 		o.Now = time.Now
 	}
 
-	d := &Database{db: db, jobs: o.Table, failed: o.FailedTable, grace: o.Grace}
+	d := &Database{db: db, jobs: o.Table, failed: o.FailedTable, batches: o.BatchesTable, grace: o.Grace}
 	d.now.Store(&o.Now)
 
 	return d, nil
@@ -113,15 +118,29 @@ func (d *Database) SetClock(now func() time.Time) {
 
 func (d *Database) clock() time.Time { return (*d.now.Load())() }
 
-// q renders sqlText with table names ({j}, {f}) and dialect placeholders.
+// q renders sqlText with table names ({j}, {f}, {b}) and dialect placeholders.
 func (d *Database) q(dl database.Dialect, sqlText string) string {
-	return render(dl, d.jobs, d.failed, sqlText)
+	return renderTables(dl, d.jobs, d.failed, d.batches, sqlText)
 }
 
 // render substitutes the table names ({j}, {f}) and dialect placeholders.
 func render(dl database.Dialect, jobs, failed, sqlText string) string {
-	sqlText = strings.ReplaceAll(sqlText, "{j}", dl.Quote(jobs))
-	sqlText = strings.ReplaceAll(sqlText, "{f}", dl.Quote(failed))
+	return renderTables(dl, jobs, failed, "", sqlText)
+}
+
+// renderTables substitutes the table names ({j}, {f}, {b}) and dialect placeholders.
+func renderTables(dl database.Dialect, jobs, failed, batches, sqlText string) string {
+	if jobs != "" {
+		sqlText = strings.ReplaceAll(sqlText, "{j}", dl.Quote(jobs))
+	}
+
+	if failed != "" {
+		sqlText = strings.ReplaceAll(sqlText, "{f}", dl.Quote(failed))
+	}
+
+	if batches != "" {
+		sqlText = strings.ReplaceAll(sqlText, "{b}", dl.Quote(batches))
+	}
 
 	var b strings.Builder
 

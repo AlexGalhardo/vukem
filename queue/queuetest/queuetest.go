@@ -323,6 +323,10 @@ func Run(t *testing.T, d queue.Driver, o Options) {
 		testDebouncer(t, d, o)
 	})
 
+	t.Run("Batcher", func(t *testing.T) {
+		testBatcher(t, d, o)
+	})
+
 	// A driver is a queue.Uniquer or it refuses Unique; either way it never stores a duplicate silently.
 	t.Run("UniqueJobs", func(t *testing.T) {
 		before := pending(t)

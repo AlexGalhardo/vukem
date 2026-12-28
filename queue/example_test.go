@@ -150,3 +150,41 @@ func ExampleDebounce() {
 	fmt.Println(d.Pending())
 	// Output: 1
 }
+
+// DispatchBatch runs jobs in parallel and queues Then and Finally once they finish.
+func ExampleQueue_DispatchBatch() {
+	ctx := context.Background()
+
+	q := queue.New(queue.NewMemory(), slog.New(slog.DiscardHandler))
+	_ = q.Register(
+		queue.Handle(func(_ context.Context, j SendInvoice) error {
+			fmt.Println("invoice", j.OrderID)
+			return nil
+		}),
+		queue.HandleKind("batch_done", func(ctx context.Context, _ struct{}) error {
+			_, ok := queue.BatchIDFrom(ctx)
+			fmt.Println("done", ok)
+			return nil
+		}),
+	)
+
+	id, _ := q.DispatchBatch(ctx, queue.Batch{
+		Name: "invoices",
+		Jobs: []queue.Job{SendInvoice{OrderID: 1}, SendInvoice{OrderID: 2}},
+		Then: batchDone{},
+	})
+
+	_ = q.Work(ctx, queue.WorkOptions{StopWhenEmpty: true})
+
+	st, _ := q.BatchStatus(ctx, id)
+	fmt.Println(st.Total, st.Pending, st.Failed, st.Finished())
+	// Output:
+	// invoice 1
+	// invoice 2
+	// done true
+	// 2 0 0 true
+}
+
+type batchDone struct{}
+
+func (batchDone) Kind() string { return "batch_done" }

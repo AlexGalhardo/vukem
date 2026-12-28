@@ -56,6 +56,8 @@ type attemptState struct {
 	ran bool
 	// failure is the step a Catch job answers for.
 	failure *Failure
+	// batchID is the id of the batch a member or callback job belongs to.
+	batchID string
 	log     *slog.Logger
 }
 

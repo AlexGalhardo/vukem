@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -14,10 +15,15 @@ type delivery struct {
 	// job is what the handler sees: the real kind and payload.
 	job Message
 	// env is what travels around the payload of a chained job, or nil.
-	env   *envelope
+	env *envelope
+	// batch is what travels around the payload of a batch job or callback, or nil.
+	batch *batchEnvelope
 	h     handler
 	known bool
 }
+
+// isBatchMember reports whether d is one of a batch's tracked member jobs.
+func (d *delivery) isBatchMember() bool { return d.batch != nil && d.batch.Index >= 0 }
 
 // open reads what msg holds and finds its handler.
 func (q *Queue) open(m *Message) (*delivery, error) {
@@ -25,7 +31,11 @@ func (q *Queue) open(m *Message) (*delivery, error) {
 
 	var err error
 
-	d.job.Kind, d.job.Payload, d.env, err = unwrapMessage(m)
+	if strings.HasPrefix(m.Kind, batchPrefix) {
+		d.job.Kind, d.job.Payload, d.batch, err = unwrapBatchMessage(m)
+	} else {
+		d.job.Kind, d.job.Payload, d.env, err = unwrapMessage(m)
+	}
 
 	q.mu.RLock()
 	d.h, d.known = q.handlers[d.job.Kind]
@@ -50,6 +60,29 @@ func (q *Queue) open(m *Message) (*delivery, error) {
 	return d, err
 }
 
+func (q *Queue) batchIsCancelled(ctx context.Context, batchID string, timeout time.Duration) bool {
+	b, ok := q.driver.(Batcher)
+	if !ok {
+		return false
+	}
+
+	var cancelled bool
+
+	err := bounded(ctx, timeout, func(ctx context.Context) error {
+		var cerr error
+
+		cancelled, cerr = b.BatchCancelled(ctx, batchID)
+
+		return cerr
+	})
+	if err != nil {
+		q.log.WarnContext(ctx, "queue: check batch cancellation", "batch", batchID, "err", err)
+		return false
+	}
+
+	return cancelled
+}
+
 // process runs m with runCtx and settles it with ctx, each driver call
 // bounded by settleTimeout (0 = no bound). interrupted reports whether the
 // worker cancelled runCtx at shutdown: a failure caused by that cancel
@@ -66,9 +99,20 @@ func (q *Queue) process(runCtx, ctx context.Context, m *Message, interrupted fun
 	start := time.Now()
 
 	d, err := q.open(m)
+	if err == nil && d.isBatchMember() && q.batchIsCancelled(ctx, d.batch.BatchID, settleTimeout) {
+		return q.settleBatch(ctx, d, BatchSkipped, nil, settleTimeout)
+	}
+
 	if err == nil {
 		if d.env != nil {
 			state.failure = d.env.Failure
+		}
+
+		if d.batch != nil {
+			state.batchID = d.batch.BatchID
+			if d.batch.Failure != nil {
+				state.failure = d.batch.Failure
+			}
 		}
 
 		err = q.attempt(runCtx, d.h, &d.job, Attempt{Number: m.Attempts, MaxRetries: m.MaxRetries}, &state)
@@ -79,6 +123,10 @@ func (q *Queue) process(runCtx, ctx context.Context, m *Message, interrupted fun
 	if err == nil {
 		q.observe(ctx, &d.job, JobProcessed, took, nil, false)
 		return q.succeed(ctx, d, settleTimeout)
+	}
+
+	if d.isBatchMember() && errors.Is(err, errBatchCancelled) {
+		return q.settleBatch(ctx, d, BatchSkipped, nil, settleTimeout)
 	}
 
 	// ErrPermanent is the handler's own verdict that retrying cannot help:
@@ -124,6 +172,10 @@ func (q *Queue) process(runCtx, ctx context.Context, m *Message, interrupted fun
 		log.ErrorContext(ctx, "job failed")
 		return q.giveUp(ctx, d, settleTimeout)
 	default:
+		if d.isBatchMember() && q.batchIsCancelled(ctx, d.batch.BatchID, settleTimeout) {
+			return q.settleBatch(ctx, d, BatchSkipped, nil, settleTimeout)
+		}
+
 		m.AvailableAt = q.clock().UTC().Add(d.retryIn(m.Attempts, err))
 		log.WarnContext(ctx, "job will be retried", "at", m.AvailableAt)
 	}
@@ -158,9 +210,13 @@ func bounded(ctx context.Context, timeout time.Duration, call func(context.Conte
 	return call(sctx)
 }
 
-// succeed removes a job that worked, storing the next step of its chain in
-// the same operation.
+// succeed removes a job that worked, storing the next step of its chain or
+// settling its batch in the same operation.
 func (q *Queue) succeed(ctx context.Context, d *delivery, timeout time.Duration) error {
+	if d.isBatchMember() {
+		return q.settleBatch(ctx, d, BatchSucceeded, nil, timeout)
+	}
+
 	next, ok := q.nextStep(d)
 	if !ok {
 		return bounded(ctx, timeout, func(ctx context.Context) error { return q.driver.Ack(ctx, d.msg) })
@@ -181,10 +237,14 @@ func (q *Queue) succeed(ctx context.Context, d *delivery, timeout time.Duration)
 	return err
 }
 
-// giveUp moves a job to the failed jobs, storing the Catch job of its chain
-// in the same operation. A job that lost its values stores none: the Catch
-// job would run without them too.
+// giveUp moves a job to the failed jobs, storing the Catch job of its chain or
+// settling its batch in the same operation. A job that lost its values stores
+// none: the Catch job would run without them too.
 func (q *Queue) giveUp(ctx context.Context, d *delivery, timeout time.Duration) error {
+	if d.isBatchMember() {
+		return q.settleBatch(ctx, d, BatchFailed, failureOf(d.msg, d.job.Kind, d.msg.LastError), timeout)
+	}
+
 	catch, ok := q.catchStep(d)
 	c, chainer := q.driver.(Chainer)
 	ok = ok && !valuesLost(d.msg)
@@ -207,6 +267,6 @@ func (q *Queue) giveUp(ctx context.Context, d *delivery, timeout time.Duration) 
 
 func (q *Queue) observeDispatched(ctx context.Context, m *Message) {
 	view := *m
-	view.Kind, view.Payload, _, _ = unwrapMessage(m)
+	view.Kind, view.Payload, _ = unwrapDisplay(m)
 	q.observe(ctx, &view, JobDispatched, 0, nil, false)
 }

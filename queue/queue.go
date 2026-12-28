@@ -327,7 +327,7 @@ func (q *Queue) Register(regs ...Registration) error {
 			return errors.New("queue: job Kind() is empty")
 		}
 
-		if strings.HasPrefix(r.kind, chainPrefix) {
+		if strings.HasPrefix(r.kind, chainPrefix) || strings.HasPrefix(r.kind, batchPrefix) {
 			return fmt.Errorf("queue: job kind %q is reserved", r.kind)
 		}
 
@@ -657,7 +657,7 @@ func (q *Queue) attempt(ctx context.Context, h handler, m *Message, a Attempt, s
 	jobCtx, cancelJob := context.WithCancelCause(withAttempt(ctx, a))
 	defer cancelJob(nil)
 
-	defer q.track(m.ID, cancelJob)()
+	defer q.track(m.ID, state.batchID, cancelJob)()
 
 	jobCtx = context.WithValue(jobCtx, progressKey{}, q.reporter(h, m, a))
 
@@ -679,9 +679,14 @@ func (q *Queue) attempt(ctx context.Context, h handler, m *Message, a Attempt, s
 
 		return h.run(ctx, m.Payload)
 	})(q.injectMeta(runCtx, m.Meta))
-	if err != nil && errors.Is(context.Cause(jobCtx), ErrCancelled) {
-		// Cancel is a verdict: retrying a job someone stopped would undo it.
-		err = fmt.Errorf("%w: %w: %w", ErrCancelled, ErrPermanent, err)
+	if err != nil {
+		cause := context.Cause(jobCtx)
+		if errors.Is(cause, errBatchCancelled) {
+			err = fmt.Errorf("%w: %w", errBatchCancelled, err)
+		} else if errors.Is(cause, ErrCancelled) {
+			// Cancel is a verdict: retrying a job someone stopped would undo it.
+			err = fmt.Errorf("%w: %w: %w", ErrCancelled, ErrPermanent, err)
+		}
 	}
 
 	return err
