@@ -29,3 +29,10 @@ Write the decision in `docs/brainstorming.md` before the code. If the inverse ne
 - An unknown type name in a row is an error, not a skipped row.
 - Works with `With`, `WithCount` and `WhereHas` on the parent side, on the three dialects.
 - The docs say what is lost without a foreign key, and show the alternative with nullable keys.
+
+## Detailed design (2026-12-28, nothing written yet)
+
+- `MorphMany` and `MorphOne` on the shared loader of `orm/eager.go`, with the tags `type:` and `fk:`.
+- The stable name comes from `MorphName() string` on the parent, never from the Go type name.
+- The inverse is typed only, `orm.MorphParent[P]`, and fails when the type of the row does not match. No registry and no interface.
+- Refuse `JoinRelation`. Update the prefixes in `openapi/schema.go`. Record the decision in `docs/brainstorming.md` before the code.

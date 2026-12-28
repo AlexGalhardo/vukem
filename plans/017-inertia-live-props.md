@@ -26,3 +26,13 @@ A page that shows the state of a job must wire a subscription and a partial relo
 
 - A user without access to the channel gets no refresh signal (`TestSecurity_*`).
 - An example or starter page is exercised in a real browser.
+
+## Research (2026-12-28, nothing written yet)
+
+- Inertia v3 has its own format; use it. The page object carries `liveProps: {prop: {listeners: [{channel: {name, type}, events: [...]}], throttle?}}`. `type` is `public`, `private` or `presence`, and `name` has no prefix.
+- The client does the partial reload. Its transports are `echo()`, `pusher({client})` from `@inertiajs/core/pusher`, or a custom `LiveTransport` (`subscribe`, optional `socketId` and `onStatusChange`).
+- It exists in `@inertiajs/core` 3.11.0 and 3.12.0, not in 3.10.0. The starters pin 3.11.0; `examples/saas` uses 3.9.1.
+- The client code suggests that the listeners of `optional` and `defer` props that are not loaded yet must be sent too.
+- Leave `__inertia.props` (values inside the event) out: the event carries no data.
+- Next step: `inertia.Live(value, channel, events...)`, a `LiveProps` field in `Page` (`inertia/inertia.go`) and its collection in `inertia/props.go`. With plan 018 done first, the official `pusher()` transport works; without it, a custom transport over the SSE or WebSocket of `broadcast` is needed.
+- Docs: <https://laravel.com/inertia/docs/v3/data-props/live-props>.
