@@ -418,7 +418,7 @@ app.OnShutdown(func(ctx context.Context) error {
 })
 ```
 
-Shutdown order: runners stop first, then the `AfterStop` method of `vukem.AfterStopper` runners (the last call of a tick), then `OnShutdown` hooks in reverse registration order, then providers' `Shutdown` in reverse provider order. The app's event bus is one of those hooks: it waits for running async listeners, and a listener dispatched once it is closed is dropped with a warning log instead of running against providers that are already shut down. All errors are joined into one. `Shutdown` is idempotent: a second call does nothing.
+Shutdown order: runners stop first, then the app waits for [background work](/docs/digging-deeper/concurrency#background-work-after-the-response) and cache refreshes, then the `AfterStop` method of `vukem.AfterStopper` runners (the last call of a tick), then `OnShutdown` hooks in reverse registration order, then providers' `Shutdown` in reverse provider order. The app's event bus is one of those hooks: it waits for running async listeners, and a listener dispatched once it is closed is dropped with a warning log instead of running against providers that are already shut down. All errors are joined into one. `Shutdown` is idempotent: a second call does nothing.
 
 <Callout type="warning" title="No graceful shutdown under vukem serve on Windows">
 Windows has no `SIGTERM`, so `vukem serve` kills the app process when it rebuilds or stops, and shutdown hooks do not run there. A production binary that receives `Ctrl+C` or `SIGTERM` shuts down gracefully.

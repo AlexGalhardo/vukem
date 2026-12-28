@@ -210,3 +210,4 @@ Exported identifiers added after the inventory above, each additive under the [s
 | `cache` | `Flexible`, `FlexibleOption`, `RefreshTimeout`, `DefaultRefreshTimeout`, `Cache.SetLogger`, `Cache.Shutdown` | Stale while revalidate, with its background refreshes drained at shutdown |
 | `queue` | `Chain`, `JobChain`, `Queue.DispatchChain`, `Queue.DispatchChainTx`, `Chainer`, `Failure`, `FailureFrom`, `ErrChainUnsupported`, `ErrEmptyChain`, `ErrChainOption` | Jobs that run one after another |
 | `queue` | `Debounce`, `Debouncer`, `ErrDebounceUnsupported`, `ErrDebounceOption` | One run for a burst of dispatches |
+| `vukem` | `App.Background`, `App.WaitBackground`, `BackgroundConfig`, `ErrBackgroundFull`, `ErrBackgroundClosed` | Bounded work after the response, drained at shutdown |

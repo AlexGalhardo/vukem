@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 	_ "time/tzdata" // SCHEDULE_TIMEZONE works on hosts without a zone database (Windows)
@@ -18,6 +19,7 @@ import (
 	"github.com/AlexGalhardo/vukem/mail"
 	"github.com/AlexGalhardo/vukem/queue"
 	"github.com/AlexGalhardo/vukem/schedule"
+	"github.com/AlexGalhardo/vukem/task"
 )
 
 // WithJobs registers job handlers on the application queue. Handlers that
@@ -1019,4 +1021,175 @@ func lockNamespace(name string) string {
 	}
 
 	return b.String()
+}
+
+// BackgroundConfig is read from BACKGROUND_* variables; it bounds the work
+// started with [App.Background].
+type BackgroundConfig struct {
+	// Concurrency is the number of background tasks that may run at once;
+	// at the limit, App.Background returns ErrBackgroundFull.
+	Concurrency int `env:"BACKGROUND_CONCURRENCY" default:"64"`
+	// Timeout cancels the context of a background task that runs longer.
+	Timeout time.Duration `env:"BACKGROUND_TIMEOUT" default:"30s"`
+}
+
+var (
+	// ErrBackgroundFull is returned by [App.Background] when
+	// BACKGROUND_CONCURRENCY tasks are already running.
+	ErrBackgroundFull = errors.New("vukem: too many background tasks are running")
+	// ErrBackgroundClosed is returned by [App.Background] once the app is
+	// shutting down.
+	ErrBackgroundClosed = errors.New("vukem: the app is shutting down: no new background tasks")
+)
+
+// Background runs fn after the caller returns, for small work that must not
+// delay a response, such as counting a view or warming a cache:
+//
+//	err := app.Background(c.Context(), "count-view", func(ctx context.Context) error {
+//		return countView(ctx, post.ID)
+//	})
+//
+// fn gets the values of ctx (request id, tenant) without its cancellation,
+// cancelled after BACKGROUND_TIMEOUT. An error or a panic is logged with
+// name. It returns [ErrBackgroundFull] at BACKGROUND_CONCURRENCY running
+// tasks, so work never queues without bound, and [ErrBackgroundClosed] once
+// the shutdown waits for the tasks, which happens after the servers
+// stopped: requests that are still being answered can use it.
+//
+// The work is lost in a crash and is never retried: use a queue job for what
+// must happen. It does not know about transactions: it starts at once, even
+// inside [database.DB.Tx]. Call it from [database.Tx.AfterCommit] to run it
+// only when the transaction commits.
+func (a *App) Background(ctx context.Context, name string, fn func(ctx context.Context) error) error {
+	if fn == nil {
+		return fmt.Errorf("vukem: background %q: nil function", name)
+	}
+
+	err := a.background.start(context.WithoutCancel(ctx), func(ctx context.Context) {
+		// task.Run turns a panic into an error with its stack.
+		if err := task.Run(ctx, fn); err != nil {
+			a.Log.ErrorContext(ctx, "background task failed", "task", name, "err", err)
+		}
+	})
+	if err != nil {
+		return fmt.Errorf("vukem: background %q: %w", name, err)
+	}
+
+	return nil
+}
+
+// WaitBackground waits until no background task is running or ctx is done,
+// without refusing new ones: a test calls it before asserting what a task
+// did. Shutdown does its own waiting.
+func (a *App) WaitBackground(ctx context.Context) error {
+	return a.background.wait(ctx)
+}
+
+// backgroundTasks runs the tasks of App.Background.
+type backgroundTasks struct {
+	limit   int
+	timeout time.Duration
+
+	mu      sync.Mutex
+	closed  bool
+	nextID  uint64
+	cancels map[uint64]context.CancelFunc // the running tasks
+	idle    chan struct{}                 // closed when the last one ends
+}
+
+func (b *backgroundTasks) start(parent context.Context, run func(ctx context.Context)) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	switch {
+	case b.closed:
+		return ErrBackgroundClosed
+	case len(b.cancels) >= b.limit:
+		return ErrBackgroundFull
+	case len(b.cancels) == 0:
+		b.idle = make(chan struct{})
+	}
+
+	ctx, cancel := context.WithTimeout(parent, b.timeout)
+	id := b.nextID
+	b.nextID++
+	b.cancels[id] = cancel
+
+	go func() {
+		defer b.done(id)
+		defer cancel()
+
+		run(ctx)
+	}()
+
+	return nil
+}
+
+func (b *backgroundTasks) done(id uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	delete(b.cancels, id)
+
+	if len(b.cancels) == 0 {
+		close(b.idle)
+	}
+}
+
+func (b *backgroundTasks) wait(ctx context.Context) error {
+	b.mu.Lock()
+	running, idle := len(b.cancels), b.idle
+	b.mu.Unlock()
+
+	if running == 0 {
+		return nil
+	}
+
+	select {
+	case <-idle:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("vukem: background tasks still running: %w", ctx.Err())
+	}
+}
+
+// shutdown refuses new tasks and waits for the running ones; when ctx ends
+// first it cancels them.
+func (b *backgroundTasks) shutdown(ctx context.Context) error {
+	b.mu.Lock()
+	b.closed = true
+	b.mu.Unlock()
+
+	err := b.wait(ctx)
+	if err != nil {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+
+		for _, cancel := range b.cancels {
+			cancel()
+		}
+	}
+
+	return err
+}
+
+// initBackground reads BACKGROUND_* and checks it, so a bad limit stops the
+// boot.
+func (a *App) initBackground() error {
+	cfg, err := configLoad[BackgroundConfig](a)
+	if err != nil {
+		return err
+	}
+
+	switch {
+	case cfg.Concurrency < 1:
+		return fmt.Errorf("vukem: BACKGROUND_CONCURRENCY %d must be at least 1", cfg.Concurrency)
+	case cfg.Timeout <= 0:
+		return fmt.Errorf("vukem: BACKGROUND_TIMEOUT %s must be positive", cfg.Timeout)
+	}
+
+	a.background.limit, a.background.timeout = cfg.Concurrency, cfg.Timeout
+	a.background.cancels = map[uint64]context.CancelFunc{}
+
+	return nil
 }

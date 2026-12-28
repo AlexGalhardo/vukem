@@ -216,7 +216,7 @@ Three middleware stacks (AdonisJS model): **server**, **router**, **named**. All
 
 - `context.Context` is the first parameter of every I/O function; never stored in structs.
 - Request-scoped values (user, session, request id) live in the request context under unexported keys and are exposed through typed accessors on `*web.Ctx`.
-- Work that must outlive the request uses `context.WithoutCancel` and is tracked by the app so shutdown can drain it.
+- Work that must outlive the request uses `context.WithoutCancel` and is tracked by the app so shutdown can drain it (`app.Background`, async events, cache refreshes).
 - The `http.Server` always sets `ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, `IdleTimeout`.
 
 ### Sizing work to the container's CPU quota

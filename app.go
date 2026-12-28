@@ -277,6 +277,9 @@ type App struct {
 	// keyOptional is WithKeyOptional: DeriveKey names the option in its error.
 	keyOptional bool
 
+	// background runs the work of App.Background.
+	background backgroundTasks
+
 	// bootRoutes run at the end of Boot (WithRoutesAfterBoot).
 	bootRoutes []func(r *router.Router, app *App) error
 
@@ -633,6 +636,10 @@ func New(opts ...Option) (*App, error) {
 
 	app.attachLogging(logs)
 	app.initEvents(&o, dt)
+
+	if err := app.initBackground(); err != nil {
+		return nil, err
+	}
 
 	if err := app.addServeRunners(&o); err != nil {
 		return nil, err
@@ -1052,13 +1059,14 @@ func (a *App) addDrain(fn func(context.Context) error) {
 	a.drains = append(a.drains, fn)
 }
 
-// drain waits for that work.
+// drain waits for that work: the background tasks first, since they may
+// start the rest.
 func (a *App) drain(ctx context.Context) error {
 	a.mu.Lock()
 	drains := slices.Clone(a.drains)
 	a.mu.Unlock()
 
-	errs := make([]error, 0, len(drains))
+	errs := []error{a.background.shutdown(ctx)}
 	for _, fn := range drains {
 		errs = append(errs, fn(ctx))
 	}

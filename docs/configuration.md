@@ -99,6 +99,8 @@ Generated from the config structs by `task config:docs`; `task ci` fails when it
 | `APP_PREVIOUS_KEYS` | `config.Secret` | — | PreviousKeys are former APP_KEY values (comma-separated, same format) that still open what they sealed or signed after a key rotation: app.Crypt tokens (encrypted cookies and columns, queued mail), cookie sessions, the maintenance bypass and, through DerivePreviousKeys, signed URLs and social login state. | `Config.PreviousKeys` |
 | `APP_PROBLEM_BASE_URL` | `string` | — | ProblemBaseURL prefixes the "type" URI of every RFC 9457 problem (BASE/not-found, BASE/validation); empty means "about:blank". | `Config.ProblemBaseURL` |
 | `APP_URL` | `string` | `http://localhost:3000` | URL is the public origin of the app, used for absolute URLs. | `Config.URL` |
+| `BACKGROUND_CONCURRENCY` | `int` | `64` | Concurrency is the number of background tasks that may run at once; at the limit, App.Background returns ErrBackgroundFull. | `BackgroundConfig.Concurrency` |
+| `BACKGROUND_TIMEOUT` | `time.Duration` | `30s` | Timeout cancels the context of a background task that runs longer. | `BackgroundConfig.Timeout` |
 | `CACHE_MAX_ENTRIES` | `int` | `10000` | MaxEntries bounds the memory store. | `CacheConfig.MaxEntries` |
 | `CACHE_PREFIX` | `string` | `vukem:` | Prefix is added in front of every cache key; use a distinct one per app on a shared Redis or table. | `CacheConfig.Prefix` |
 | `CACHE_STORE` | `string` | `memory` | Store is "memory" (default) or "database" (table CACHE_TABLE). | `CacheConfig.Store` |
