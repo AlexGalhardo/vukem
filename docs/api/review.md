@@ -202,3 +202,4 @@ Exported identifiers added after the inventory above, each additive under the [s
 | Package | Identifiers | Purpose |
 | --- | --- | --- |
 | `queue` | `RetryAfter`, `RetryAfterError`, `MaxRetryAfter` | A handler chooses the delay of its next attempt |
+| `queue` | `Middleware`, `Use`, `Throttle`, `WithoutOverlapping`, `MessageFrom`, `MaxDeferral`, `ErrThrottled`, `ErrOverlapping` | Rules around a handler: rate limit, one at a time per key |

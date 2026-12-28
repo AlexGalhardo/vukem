@@ -9,6 +9,7 @@
 //
 //	err := q.Dispatch(ctx, SendInvoice{OrderID: 1}, queue.OnQueue("billing"), queue.Delay(5*time.Minute))
 //
+// [Use] wraps a handler in middleware ([Throttle], [WithoutOverlapping]).
 // A handler that knows when to try again returns [RetryAfter]. One whose
 // failure retrying cannot fix wraps [ErrPermanent] to skip its remaining
 // retries; [AttemptFrom] tells it which attempt it is on and
@@ -35,6 +36,7 @@ import (
 	"math"
 	mrand "math/rand/v2"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -122,7 +124,8 @@ type options struct {
 	delay   time.Duration
 	unique  string
 
-	progress func(ctx context.Context, p JobProgress)
+	progress   func(ctx context.Context, p JobProgress)
+	middleware []Middleware
 }
 
 // Option configures a handler (defaults) or a single dispatch.
@@ -325,6 +328,10 @@ func (q *Queue) Register(regs ...Registration) error {
 			opt(&o)
 		}
 
+		if slices.ContainsFunc(o.middleware, func(mw Middleware) bool { return mw == nil }) {
+			return fmt.Errorf("queue: job %q has a nil middleware", r.kind)
+		}
+
 		q.handlers[r.kind] = handler{run: r.run, opts: o}
 	}
 
@@ -393,7 +400,7 @@ func (q *Queue) send(ctx context.Context, m *Message, h handler) error {
 		q.observe(ctx, m, JobDispatched, 0, nil, false)
 
 		start := time.Now()
-		err := q.attempt(ctx, h, m, Attempt{Number: 1, MaxRetries: m.MaxRetries})
+		err := q.attempt(ctx, h, m, Attempt{Number: 1, MaxRetries: m.MaxRetries}, &attemptState{})
 		q.observe(ctx, m, finished(err), time.Since(start), err, err != nil)
 
 		return err
@@ -574,7 +581,10 @@ func (q *Queue) process(runCtx, ctx context.Context, m *Message, interrupted fun
 	freeSoFar := interruptions(m.LastError)
 	m.Attempts++
 
-	var err error
+	var (
+		err   error
+		state attemptState
+	)
 
 	start := time.Now()
 
@@ -582,7 +592,7 @@ func (q *Queue) process(runCtx, ctx context.Context, m *Message, interrupted fun
 		err = fmt.Errorf("%w: %q", ErrUnknownKind, m.Kind)
 		m.MaxRetries = 0
 	} else {
-		err = q.attempt(runCtx, h, m, Attempt{Number: m.Attempts, MaxRetries: m.MaxRetries})
+		err = q.attempt(runCtx, h, m, Attempt{Number: m.Attempts, MaxRetries: m.MaxRetries}, &state)
 	}
 
 	took := time.Since(start)
@@ -599,11 +609,22 @@ func (q *Queue) process(runCtx, ctx context.Context, m *Message, interrupted fun
 	free := !permanent && cancelled && interrupted != nil && interrupted() && freeSoFar < MaxFreeInterruptions
 	exhausted := m.Attempts > m.MaxRetries
 
+	// A job held back by a middleware did not run: its attempt is given back
+	// for up to MaxDeferral.
+	now := q.clock().UTC()
+	held := !permanent && state.held()
+	since := heldSince(m.LastError, now)
+	waiting := held && now.Sub(since) < MaxDeferral
+
 	// A free interruption is not the job's last attempt even when its
 	// number is already past the limit: the attempt is given back.
-	q.observe(ctx, m, JobFailed, took, err, permanent || (!free && exhausted))
+	q.observe(ctx, m, JobFailed, took, err, permanent || (!free && !waiting && exhausted))
 
 	m.LastError = err.Error()
+	if held {
+		m.LastError = fmt.Sprintf("%s%s: %v", deferredPrefix, since.Format(time.RFC3339), err)
+	}
+
 	log := q.log.With("job", m.Kind, "id", m.ID, "attempt", m.Attempts, "err", err)
 
 	if free {
@@ -611,6 +632,15 @@ func (q *Queue) process(runCtx, ctx context.Context, m *Message, interrupted fun
 		m.AvailableAt = q.clock().UTC()
 		m.LastError = fmt.Sprintf("%s%d/%d): %v", interruptedPrefix, freeSoFar+1, MaxFreeInterruptions, err)
 		log.WarnContext(ctx, "job interrupted by shutdown: released", "interruptions", freeSoFar+1)
+
+		return settle(q.driver.Release)
+	}
+
+	if waiting {
+		m.Attempts--
+		delay, _ := retryDelay(err)
+		m.AvailableAt = now.Add(delay)
+		log.InfoContext(ctx, "job held back", "at", m.AvailableAt)
 
 		return settle(q.driver.Release)
 	}
@@ -641,9 +671,9 @@ func (q *Queue) process(runCtx, ctx context.Context, m *Message, interrupted fun
 	return settle(q.driver.Release)
 }
 
-// attempt runs the handler with the message timeout and a, recovering
-// panics.
-func (q *Queue) attempt(ctx context.Context, h handler, m *Message, a Attempt) (err error) {
+// attempt runs the handler and its middleware with the message timeout and
+// a, recovering panics; state reports what the middleware did.
+func (q *Queue) attempt(ctx context.Context, h handler, m *Message, a Attempt, state *attemptState) (err error) {
 	timeout := m.Timeout
 	if timeout <= 0 {
 		timeout = h.opts.timeout
@@ -656,6 +686,9 @@ func (q *Queue) attempt(ctx context.Context, h handler, m *Message, a Attempt) (
 
 	jobCtx = context.WithValue(jobCtx, progressKey{}, q.reporter(h, m, a))
 
+	state.message, state.log = *m, q.log
+	jobCtx = context.WithValue(jobCtx, stateKey{}, state)
+
 	runCtx, cancel := context.WithTimeout(jobCtx, timeout)
 	defer cancel()
 
@@ -665,13 +698,27 @@ func (q *Queue) attempt(ctx context.Context, h handler, m *Message, a Attempt) (
 		}
 	}()
 
-	err = h.run(runCtx, m.Payload)
+	err = wrap(h.opts.middleware, func(ctx context.Context) error {
+		state.ran = true
+
+		return h.run(ctx, m.Payload)
+	})(runCtx)
 	if err != nil && errors.Is(context.Cause(jobCtx), ErrCancelled) {
 		// Cancel is a verdict: retrying a job someone stopped would undo it.
 		err = fmt.Errorf("%w: %w: %w", ErrCancelled, ErrPermanent, err)
 	}
 
 	return err
+}
+
+// wrap returns run inside mw, the first one outermost.
+func wrap(mw []Middleware, run func(context.Context) error) func(context.Context) error {
+	for _, m := range slices.Backward(mw) {
+		next := run
+		run = func(ctx context.Context) error { return m(ctx, next) }
+	}
+
+	return run
 }
 
 func newID() string {

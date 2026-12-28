@@ -1,6 +1,6 @@
 # 002: Queue: job middleware
 
-- **Status:** todo
+- **Status:** done
 - **Track:** Queue
 - **Effort:** S
 - **Depends on:** 001
@@ -32,3 +32,10 @@ queue.Handle(h.Transcribe, queue.Use(
 
 - Order, short-circuit, error and panic are tested.
 - An overlap lock is released after a panic and expires after a crash.
+
+## Result
+
+- A throttled or overlapping job does **not** consume an attempt, for up to `queue.MaxDeferral` (24 hours from the first hold); after that each hold consumes one. It is released with the `RetryAfter` delay, but without counting. The reason is in docs/brainstorming.md.
+- `WithoutOverlapping[J](cache, func(J) string, wait)`: the key is read from the job, and the third argument is the wait before looking again (10s when 0). The lock TTL is the job deadline plus one minute, not an option.
+- `queue` imports `ratelimit` and `cache` directly: neither imports `queue`.
+- Added `queue.MessageFrom(ctx)`, which the lock needs to read the payload and custom middleware needs to log the job.
