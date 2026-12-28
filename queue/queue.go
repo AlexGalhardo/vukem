@@ -505,8 +505,28 @@ func (q *Queue) message(ctx context.Context, kind string, j any, opts []Option) 
 		return nil, handler{}, err
 	}
 
-	if m.Meta, err = q.extractMeta(ctx); err != nil {
+	meta, scope, err := q.extractMeta(ctx)
+	if err != nil {
 		return nil, handler{}, err
+	}
+
+	m.Meta = meta
+
+	// A unique job keeps one id per key, so it is marked only when the
+	// scope, which is part of the id, has values: a request id that is
+	// there for some dispatches and not others must not split the key.
+	unique := strings.HasPrefix(m.ID, "u:")
+	if unique && len(scope) > 0 {
+		o := h.opts
+		for _, opt := range opts {
+			opt(&o)
+		}
+
+		m.ID = scopedID(kind, o.unique, scope)
+	}
+
+	if len(meta) > 0 && (!unique || len(scope) > 0) {
+		m.ID = markValues(m.ID)
 	}
 
 	return m, h, nil
@@ -607,10 +627,14 @@ func (q *Queue) process(runCtx, ctx context.Context, m *Message, interrupted fun
 
 	start := time.Now()
 
-	if !ok {
+	switch {
+	case !ok:
 		err = fmt.Errorf("%w: %q", ErrUnknownKind, m.Kind)
 		m.MaxRetries = 0
-	} else {
+	case valuesLost(m):
+		// Running it without its tenant could touch another one's data.
+		err = fmt.Errorf("%w: %w", ErrValuesLost, ErrPermanent)
+	default:
 		err = q.attempt(runCtx, h, m, Attempt{Number: m.Attempts, MaxRetries: m.MaxRetries}, &state)
 	}
 

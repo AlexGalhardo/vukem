@@ -61,7 +61,8 @@ func WithQueueDriverFunc(fn func(app *App) (queue.Driver, error)) Option {
 // dispatch to the context of the job, such as a tenant (see
 // queue.Propagator). Nothing travels without it, and no secret may: the
 // values are stored in clear with the job. A key registered twice is an
-// app.Queue() error.
+// app.Queue() error. Set Scope on a value that separates jobs, such as a
+// tenant, so that queue.Unique is per tenant.
 //
 //	vukem.WithQueuePropagator(queue.Propagator{
 //		Key: "tenant",
@@ -72,6 +73,7 @@ func WithQueueDriverFunc(fn func(app *App) (queue.Driver, error)) Option {
 //		Inject: func(ctx context.Context, v string) context.Context {
 //			return tenancy.With(ctx, tenancy.ID(v))
 //		},
+//		Scope: true,
 //	})
 func WithQueuePropagator(p ...queue.Propagator) Option {
 	return func(o *options) error { o.jobValues = append(o.jobValues, p...); return nil }
@@ -732,13 +734,12 @@ func queueRetryCommand(name string) Command {
 			}
 
 			n, err := act(ctx, args...)
-			if err != nil {
-				return err
+			// Retry may re-queue some jobs and refuse others.
+			if err == nil || n > 0 {
+				fmt.Fprintf(app.stdout, "%d failed job(s) %s\n", n, verb)
 			}
 
-			fmt.Fprintf(app.stdout, "%d failed job(s) %s\n", n, verb)
-
-			return nil
+			return err
 		},
 	}
 }

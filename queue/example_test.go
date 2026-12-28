@@ -107,7 +107,9 @@ func ExampleUse() {
 
 		return nil
 	}, queue.Use(
-		queue.WithoutOverlapping(locks, func(j SendInvoice) string { return fmt.Sprint(j.OrderID) }, 0),
+		queue.WithoutOverlapping(locks, func(_ context.Context, j SendInvoice) string {
+			return fmt.Sprint(j.OrderID)
+		}, 0),
 		queue.Throttle(limiter, "billing-api"),
 	)))
 

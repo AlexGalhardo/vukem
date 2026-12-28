@@ -447,18 +447,49 @@ func insertJob(table string, m *Message, extra string, value any) (string, []any
 	return "INSERT INTO " + table + " (" + columns + ") VALUES (" + marks + ")", args, nil
 }
 
-// carried returns the optional columns both tables have, for moving a failed job back.
-func (d *Database) carried(ctx context.Context) (string, error) {
+// carry is how Retry moves failed jobs back with their values.
+type carry struct {
+	// columns are the optional columns both tables have.
+	columns string
+	// keep is the condition of the rows that stay, and why they do.
+	keep string
+	why  error
+}
+
+// lostRows matches a job dispatched with values ([valuesSuffix]).
+const lostRows = `id LIKE '%` + valuesSuffix + `'`
+
+// carried looks at which of the two tables can hold the values.
+func (d *Database) carried(ctx context.Context) (carry, error) {
 	dl := d.db.Dialect()
 
-	for _, table := range []string{"{j}", "{f}"} {
-		ok, err := d.hasColumn(ctx, dl, table, "meta")
-		if err != nil || !ok {
-			return "", err
-		}
+	inFailed, err := d.hasColumn(ctx, dl, "{f}", "meta")
+	if err != nil {
+		return carry{}, err
 	}
 
-	return ", meta", nil
+	if !inFailed {
+		return carry{keep: "(" + lostRows + ")", why: ErrValuesLost}, nil
+	}
+
+	inJobs, err := d.hasColumn(ctx, dl, "{j}", "meta")
+	if err != nil {
+		return carry{}, err
+	}
+
+	if !inJobs {
+		// COALESCE keeps the condition true or false, never NULL.
+		return carry{
+			keep: "(COALESCE(meta, '') <> '' OR " + lostRows + ")",
+			why:  ErrNoMetaColumn,
+		}, nil
+	}
+
+	return carry{
+		columns: ", meta",
+		keep:    "(COALESCE(meta, '') = '' AND " + lostRows + ")",
+		why:     ErrValuesLost,
+	}, nil
 }
 
 // ErrReservationLost is returned by Ack, Release and Fail when the job's
@@ -516,8 +547,10 @@ func (d *Database) Fail(ctx context.Context, m *Message) error {
 		slog.WarnContext(ctx, "queue: the failed jobs table has no meta column; run the queue migration",
 			"job", m.Kind, "id", m.ID)
 
+		// The marked id records that the values are gone: the job stays in
+		// the failed jobs and Retry refuses it.
 		bare := *m
-		bare.Meta = nil
+		bare.ID, bare.Meta = markValues(m.ID), nil
 		err = d.fail(ctx, &bare, where, args)
 	}
 
@@ -591,32 +624,50 @@ func (d *Database) FailedPage(ctx context.Context, limit int) ([]FailedJob, erro
 // Retry implements FailedStore: the jobs (all when ids is empty) go back
 // to the queue with their attempts reset. The batch shares one seq, so
 // retried jobs of the same millisecond pop in id order.
+//
+// A job that would come back without its propagated values stays in the
+// failed jobs: the others are re-queued and counted, and the error says why,
+// with [ErrValuesLost] (they are gone) or [ErrNoMetaColumn] (the jobs table
+// cannot hold them: run the migration and retry).
 func (d *Database) Retry(ctx context.Context, ids ...string) (int, error) {
-	n := 0
-
-	columns, err := d.carried(ctx)
+	carry, err := d.carried(ctx)
 	if err != nil {
 		return 0, err
 	}
 
+	var (
+		n       int
+		refused error
+	)
+
 	err = d.db.Tx(ctx, func(tx *database.Tx) error {
 		where, args := idFilter(ids)
 		now := ms(d.clock())
+
+		cond := " WHERE"
+		if where != "" {
+			cond = where + " AND"
+		}
+
+		// keep matches the rows that may not be re-queued.
+		var held int
+		if err := tx.QueryRowContext(ctx, d.q(tx.Dialect(), `SELECT COUNT(*) FROM {f}`+cond+` `+carry.keep),
+			args...).Scan(&held); err != nil {
+			return err
+		}
+
+		if held > 0 {
+			refused = fmt.Errorf("queue: %d job(s) left in the failed jobs: %w", held, carry.why)
+		}
 
 		// A failed unique job whose key was dispatched again already has a live copy: that copy replaces the failed
 		// one (it is dropped below, not counted), so the batch never fails on the primary key. Any other id clash
 		// is still an error that rolls the batch back.
 		// shortcut: a Dispatch(Unique) committing between this check and the insert (READ COMMITTED) still clashes
 		// and rolls the batch back; the operator reruns Retry. Upgrade if that shows up in practice.
-		cond := " WHERE"
-		if where != "" {
-			cond = where + " AND"
-		}
-
-		res, err := tx.ExecContext(ctx, d.q(tx.Dialect(), `INSERT INTO {j} (`+jobColumns+columns+`, seq)
-			SELECT id, queue, kind, payload, 0, max_retries, timeout_ms, ?, created_at, last_error`+columns+
-			`, ? FROM {f}`+cond+
-			` id NOT IN (SELECT id FROM {j} WHERE id LIKE 'u:%')`),
+		res, err := tx.ExecContext(ctx, d.q(tx.Dialect(), `INSERT INTO {j} (`+jobColumns+carry.columns+`, seq)
+			SELECT id, queue, kind, payload, 0, max_retries, timeout_ms, ?, created_at, last_error`+carry.columns+
+			`, ? FROM {f}`+cond+` NOT `+carry.keep+` AND id NOT IN (SELECT id FROM {j} WHERE id LIKE 'u:%')`),
 			append([]any{now, d.nextSeq()}, args...)...)
 		if err != nil {
 			return err
@@ -629,12 +680,15 @@ func (d *Database) Retry(ctx context.Context, ids ...string) (int, error) {
 			return err
 		}
 
-		_, err = tx.ExecContext(ctx, d.q(tx.Dialect(), `DELETE FROM {f}`+where), args...)
+		_, err = tx.ExecContext(ctx, d.q(tx.Dialect(), `DELETE FROM {f}`+cond+` NOT `+carry.keep), args...)
 
 		return err
 	})
+	if err != nil {
+		return 0, err
+	}
 
-	return n, err
+	return n, refused
 }
 
 // Forget implements FailedStore: it deletes failed jobs (all when ids is

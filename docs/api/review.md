@@ -206,3 +206,4 @@ Exported identifiers added after the inventory above, each additive under the [s
 | `task` | `Run`, `Map`, `Each`, `PanicError` | Fan-out with a limit, cancellation on the first error and panics as errors |
 | `queue` | `Propagator`, `Queue.Propagate`, `Message.Meta`, `MaxMetaBytes`, `ErrMetaTooLarge`, `ErrDuplicatePropagator`, `ErrNoMetaColumn`, `MetaMigrationID`; `vukem.WithQueuePropagator` | Tenant and request id from the dispatcher to the job |
 | `vukem` | `Tick`, `TickOption`, `TickOnStop`, `TickJitter`, `AfterStopper` | Repeated work of one process, with a last run after the runners stop |
+| `queue` | `Propagator.Scope`, `ErrValuesLost`; `WithoutOverlapping` takes `func(ctx, J) string` | Tenant isolation of unique jobs; a job never runs without its values |

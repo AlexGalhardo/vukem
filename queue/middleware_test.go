@@ -318,7 +318,7 @@ type accountJob struct {
 
 func (accountJob) Kind() string { return "account_job" }
 
-func byAccount(j accountJob) string { return j.Account }
+func byAccount(_ context.Context, j accountJob) string { return j.Account }
 
 // Many workers, one account: the handler never runs twice at once, and every job ends up running.
 func TestWithoutOverlappingExcludesConcurrentWorkers(t *testing.T) {
