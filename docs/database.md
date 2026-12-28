@@ -235,6 +235,7 @@ Inside `db.Tx`, use `tx` for every query (pass it as the `database.Executor`). S
 
 | Group | Methods |
 | --- | --- |
+| JSON | `WhereJSON(col, path, val)`, `WhereJSON(col, path, op, val)`, `WhereJSONContains(col, path, val)` and their `OrWhere*` twins ([JSON predicates](#json-predicates)) |
 | Where | `Where(col, val)`, `Where(col, op, val)`, `WhereIn`, `WhereNotIn`, `WhereNull`, `WhereNotNull`, `WhereBetween`, `WhereRaw(sql, args...)`, grouped `WhereGroup(func(q))`; each has an `OrWhere*` twin (`OrWhere`, `OrWhereIn`, `OrWhereNotIn`, `OrWhereNull`, `OrWhereNotNull`, `OrWhereBetween`, `OrWhereRaw`, `OrWhereGroup`) |
 | Shape | `Select(cols...)`, `OrderBy`, `Latest()`, `Limit`, `Offset`, `WithTrashed()`, `OnlyTrashed()` |
 | Read | `Get`, `First`, `Find`, `FromParam`, `Count`, `Exists`, `Pluck[V]`, `Each`, `Chunk(ctx, n, fn)` |
@@ -318,6 +319,59 @@ users, err := orm.QueryOf[models.User](db).
 ```
 
 The compiler rejects `cols.Users.Email.Eq(42)` (the column holds a `string`) and `Filter(cols.Users.Email.Eq("x"))` on a `Post` query. `FilterJoined(cols.Users.Name.Eq("Ada"))` filters a joined model's column once it is joined. A column of a generic type (`orm.JSON[T]`, `orm.Encrypted[T]`, `sql.Null[T]`) is generated as `any`, which gives up the value type check for that column. `Eq` with a nil pointer is `= NULL`, which never matches: use `IsNull`. A generated file lists every non-standard-library package under an explicit import alias (the last path element, or the one before a `/vN` suffix); a model in `package main` cannot be imported and is an error. `-check` ignores CRLF line endings and needs `-o` to name the file.
+
+### JSON predicates
+
+`WhereJSON` and `WhereJSONContains` filter on a value inside a JSON column (`orm.JSON[T]`, `t.JSON(name)`). The column is checked against the model; an encrypted column is refused.
+
+```go
+orm.QueryOf[Job](db).WhereJSON("options", "language", "pt")
+orm.QueryOf[Job](db).WhereJSON("options", "retries", ">=", 3)
+orm.QueryOf[Job](db).WhereJSONContains("options", "tags", "audio")
+```
+
+The path is dot-separated object keys made of ASCII letters, digits, `_` and `-` (not starting with a digit or `-`); `""` is the whole document. Array positions cannot be addressed. Keys are written into the statement as quoted literals, after that allow-list, so an expression index can serve them; values are always bound.
+
+The meaning is the same on every dialect:
+
+| Case | Matches |
+| --- | --- |
+| Types | Strict: `1` is not `"1"`, `true` is not `"true"`; `1` equals `1.0` |
+| `= nil` | A missing key, a JSON `null`, or a `NULL` column |
+| `!= nil` | Any other value |
+| `!= v` | A present, non-null value that is not equal, another type included |
+| `<`, `<=`, `>`, `>=` | Numbers with numbers, strings with strings (byte order); nothing else |
+| Strings | Exact: case and trailing spaces count |
+| `WhereJSONContains` | An array at the path holding that scalar; a string, object or missing key never matches |
+
+`LIKE` is not offered, because the three dialects disagree on case. Objects and arrays as values, and `time.Time`, are refused: compare a scalar, or use `WhereRaw`. A column that holds text which is not JSON is a database error.
+
+| Dialect | `WhereJSON("options", "language", "pt")` | `WhereJSONContains("options", "tags", "audio")` |
+| --- | --- | --- |
+| SQLite, Turso | `json_type(...) = 'text' AND json_extract("options", '$."language"') = ?` | `json_type(...) = 'array' AND EXISTS (SELECT 1 FROM json_each(...) WHERE type = 'text' AND value = ?)` |
+| PostgreSQL | `jsonb_extract_path("options"::jsonb, 'language') = $1::jsonb` | `jsonb_typeof(...) = 'array' AND jsonb_extract_path("options"::jsonb, 'tags') @> $1::jsonb` |
+| MySQL, MariaDB | `JSON_TYPE(...) = 'STRING' AND JSON_UNQUOTE(JSON_EXTRACT(...)) = ? AND CAST(... AS BINARY) = ?` | `JSON_TYPE(...) = 'ARRAY' AND JSON_CONTAINS(JSON_EXTRACT(...), ?)` |
+
+#### Indexes
+
+A JSON predicate scans the table unless an index matches the expression above. Create it in a migration with `s.Raw`, for `options.language` and `options.tags` of a `jobs` table:
+
+```sql
+-- SQLite (the planner's use of this one is tested: TestWhereJSONUsesExpressionIndex)
+CREATE INDEX jobs_language ON jobs (json_extract(options, '$."language"'));
+
+-- PostgreSQL: equality, then containment
+CREATE INDEX jobs_language ON jobs ((jsonb_extract_path(options::jsonb, 'language')));
+CREATE INDEX jobs_tags ON jobs USING gin ((jsonb_extract_path(options::jsonb, 'tags')));
+
+-- MySQL 8.0.17+: a functional index, then a multi-valued one
+CREATE INDEX jobs_language ON jobs ((CAST(JSON_UNQUOTE(JSON_EXTRACT(options, '$."language"')) AS CHAR(191)) COLLATE utf8mb4_bin));
+CREATE INDEX jobs_tags ON jobs ((CAST(JSON_EXTRACT(options, '$."tags"') AS CHAR(64) ARRAY)));
+```
+
+The PostgreSQL and MySQL indexes follow their documentation and are not checked by a test: confirm them with `EXPLAIN`. MariaDB has neither form; index a generated column and filter on it. SQLite has no index for containment.
+
+On MySQL and MariaDB, numbers are compared by the server's JSON rules; MariaDB compares them as floating point, so integers above 2^53 may collide there.
 
 ### Joins and projections
 
@@ -703,15 +757,14 @@ Also `All`, `Count`, `InsertMany`, `UpdateMany`, `ReplaceOne`, `DeleteOne`, `Del
 
 ## Not supported yet
 
-Checked against the code at v0.40.0. Until one of these lands, the workaround is raw SQL (`WhereRaw`, `db.QueryContext`, `s.Raw`).
+Checked against the code for v0.50.0. Until one of these lands, the workaround is raw SQL (`WhereRaw`, `db.QueryContext`, `s.Raw`).
 
 | Area | Missing today | Workaround |
 | --- | --- | --- |
 | Query shape | `RIGHT`/`FULL` joins, self joins and table aliases, CTEs, `UNION`, window functions | `orm.Raw` |
 | Relations | Polymorphic and has-many-through relations, a limit per parent in `WithWhere` | Load the second level with its own query |
 | Writes | Find-or-create (two hidden queries; `Upsert` covers most uses), automatic retry on a serialization failure | `db.ExecContext` inside `db.Tx` |
-| Migrations | Table rebuild on SQLite, changing a column's type, reading an existing schema, generating a migration from a diff, detecting migrations that conflict across branches | `s.Raw`; write the migration by hand |
-| Databases | Turso / libSQL | A SQLite file |
+| Migrations | `migrate:diff` does not compare string lengths, indexes or foreign keys and sees a renamed table as a drop plus a create; `migrate:check` does not read `s.Raw` | Write the migration by hand |
 
 ## Lessons from other ORMs
 

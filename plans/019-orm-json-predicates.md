@@ -1,6 +1,6 @@
 # 019: ORM: JSON predicates
 
-- **Status:** todo
+- **Status:** done
 - **Track:** Data
 - **Effort:** M
 - **Depends on:** none
@@ -30,3 +30,11 @@ orm.QueryOf[Job](db).WhereJSONContains("options", "tags", "audio")
 - Cases in `database/dbtest` for the three dialects.
 - A `TestSecurity_*` test with hostile paths and values.
 - The docs show the index to create on each database.
+
+## Decisions
+
+- API: `WhereJSON(col, path, [op,] value)` with the two-argument form meaning `=`, `WhereJSONContains(col, path, value)`, and their `OrWhere*` twins.
+- Path keys are allow-listed and written as quoted literals, not bound: an expression index only serves a path that is part of the statement.
+- Types are strict; a missing key, JSON `null` and a `NULL` column are one case; `!=` needs a present value.
+- Refused: `LIKE` (case rules differ between dialects), array positions, objects and arrays as values, `time.Time`, encrypted columns.
+- SQLite and Turso ran the `database/dbtest` cases. PostgreSQL, MySQL and MariaDB run them in CI only (no Docker on the machine that wrote them), and their index statements are from the official documentation.

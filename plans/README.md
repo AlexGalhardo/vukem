@@ -26,7 +26,7 @@ These 23 plans bring to Vukem what Laravel Go v0.7.0 does better, from a compari
 | [016](016-otel-cache-and-job-links.md) | OpenTelemetry: cache spans and jobs linked to their request | Core | M | 003 | todo |
 | [017](017-inertia-live-props.md) | Inertia: live props, and a polling guide | Core | M | none | todo |
 | [018](018-pusher-protocol.md) | Broadcast: Pusher protocol for Laravel Echo | Core | L | none | todo |
-| [019](019-orm-json-predicates.md) | ORM: JSON predicates | Data | M | none | todo |
+| [019](019-orm-json-predicates.md) | ORM: JSON predicates | Data | M | none | done |
 | [020](020-orm-has-many-through.md) | ORM: has-many-through relations | Data | M | none | todo |
 | [021](021-orm-limit-per-parent.md) | ORM: a limit per parent in eager loading | Data | M | none | todo |
 | [022](022-orm-polymorphic.md) | ORM: polymorphic relations | Data | L | 020 | todo |
