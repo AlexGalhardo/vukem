@@ -155,19 +155,14 @@ func TestRetry(t *testing.T) {
 			t.Parallel()
 
 			synctest.Test(t, func(t *testing.T) {
-				var calls int
+				fake := httpclient.NewFake()
+				for _, rep := range tt.responses {
+					fake.OnOnce(tt.method, "https://a.test/", func(*http.Request) (*http.Response, error) {
+						return rep.fake()
+					})
+				}
 
-				rt := httpclient.Retry(httpclient.RetryPolicy{Max: time.Minute})(
-					httpclient.RoundTripperFunc(func(req *http.Request) (*http.Response, error) {
-						if b, _ := io.ReadAll(req.Body); string(b) != "payload" {
-							t.Errorf("attempt %d body = %q, want the replayed payload", calls+1, b)
-						}
-
-						calls++
-
-						return tt.responses[calls-1].fake()
-					}))
-
+				rt := httpclient.Retry(httpclient.RetryPolicy{Max: time.Minute})(fake)
 				start := time.Now()
 
 				code, body, err := do(t, rt, tt.method, "https://a.test/")
@@ -175,9 +170,16 @@ func TestRetry(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				if calls != tt.wantCalls || code != tt.wantCode || time.Since(start) != tt.wantWait {
+				reqs := fake.Requests()
+				if len(reqs) != tt.wantCalls || code != tt.wantCode || time.Since(start) != tt.wantWait {
 					t.Errorf("Retry = %d calls, status %d after %v; want %d, %d after %v",
-						calls, code, time.Since(start), tt.wantCalls, tt.wantCode, tt.wantWait)
+						len(reqs), code, time.Since(start), tt.wantCalls, tt.wantCode, tt.wantWait)
+				}
+
+				for i, r := range reqs {
+					if string(r.Body) != "payload" {
+						t.Errorf("attempt %d body = %q, want the replayed payload", i+1, r.Body)
+					}
 				}
 
 				if body != "body" {
@@ -190,27 +192,17 @@ func TestRetry(t *testing.T) {
 
 func TestRetryStopsOnContextAndBlockedAddress(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var calls int
+		blocked := httpclient.NewFake().Error("GET", "https://a.test/", httpclient.ErrBlockedAddress)
+		rt := httpclient.Retry(httpclient.RetryPolicy{})(blocked)
 
-		rt := httpclient.Retry(httpclient.RetryPolicy{})(
-			httpclient.RoundTripperFunc(func(*http.Request) (*http.Response, error) {
-				calls++
-				return nil, httpclient.ErrBlockedAddress
-			}))
-
-		if _, _, err := do(
-			t,
-			rt,
-			"GET",
-			"https://a.test/",
-		); !errors.Is(err, httpclient.ErrBlockedAddress) ||
-			calls != 1 {
-			t.Errorf("blocked address: err %v after %d calls, want no retry", err, calls)
+		if _, _, err := do(t, rt, "GET", "https://a.test/"); !errors.Is(err, httpclient.ErrBlockedAddress) ||
+			len(blocked.Requests()) != 1 {
+			t.Errorf("blocked address: err %v after %d calls, want no retry", err, len(blocked.Requests()))
 		}
 
 		ctx, cancel := context.WithCancel(t.Context())
 		slow := httpclient.Retry(httpclient.RetryPolicy{})(
-			httpclient.RoundTripperFunc(func(*http.Request) (*http.Response, error) {
+			httpclient.NewFake().On("GET", "https://a.test/", func(*http.Request) (*http.Response, error) {
 				cancel()
 				return reply{503, "5"}.fake()
 			}))

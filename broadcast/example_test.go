@@ -45,3 +45,16 @@ func Example() {
 	// posts exPostPublished {"title":"Hello"}
 	// true
 }
+
+func ExampleFake() {
+	fake := broadcast.NewFake()
+	b := broadcast.New(broadcast.Config{})
+	defer b.Close()
+	b.RecordTo(fake)
+
+	_ = b.Broadcast(context.Background(), exPostPublished{Title: "Hello"})
+
+	sent := broadcast.Dispatched[exPostPublished](fake)
+	fmt.Println(len(sent), sent[0].Title)
+	// Output: 1 Hello
+}

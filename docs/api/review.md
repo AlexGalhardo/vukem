@@ -214,3 +214,7 @@ Exported identifiers added after the inventory above, each additive under the [s
 | `mail` | `Failover`, `FailoverTransport`, `FailoverTransport.SetLogger` | Failover across mail transports on pre-acceptance errors |
 | `schedule` | `Task.EverySeconds`, `Task.Interval`, `ErrSubMinuteNeedsWork` | Sub-minute clock-aligned intervals in the scheduler |
 | `orm` | `ParamReader`, `BindOption`, `ByColumn`, `AsULID`, `FromParam`, `Query.FromParam` | Explicit route model binding without importing `web` |
+| `httpclient` | `Fake`, `NewFake`, `RecordedRequest`, `FakeResponse`, `ErrUnexpectedRequest` | Fake outbound HTTP transport with route stubs and request recording |
+| `notify` | `Fake`, `NewFake`, `Recorded`, `Notifier.RecordTo`, `Sent`, `SentTo` | In-memory notification recorder for tests |
+| `broadcast` | `Fake`, `NewFake`, `Server.RecordTo`, `Dispatched` | In-memory broadcast and publish recorder for tests |
+| `contrib/engine` | `Runner`, `Fake`, `NewFake`, `Call`, `ErrUnexpectedCall` | In-memory subprocess runner and `*Tool` bridge for tests |

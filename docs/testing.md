@@ -116,6 +116,10 @@ clock.Advance(24 * time.Hour)
 | Mail | `mail.NewArray()` | `Sent()`, `SentTo(addr)`, `Reset()` |
 | Queue | `queue.NewFake()` | `queue.Dispatched[J](fake)`; `Work(ctx, WorkOptions{StopWhenEmpty: true})` runs jobs |
 | Events | `events.NewFake()` with `vukem.WithEventsFake` (or as an `events.Dispatcher`) | `App.Events` records instead of running listeners; `events.Dispatched[E](fake)` |
+| Outbound HTTP | `httpclient.NewFake()` | `On`, `OnOnce`, `JSON`, `Text`, `Error`, `Client()`, `Requests()`, `Reset()`; unmatched requests fail with `httpclient.ErrUnexpectedRequest` |
+| Notifications | `notify.NewFake()` with `Notifier.RecordTo` (or `fake.Channel()`) | `notify.Sent[N](fake)`, `notify.SentTo[N](fake, userID)`, `Records()`, `Reset()`; transactional sends record only on commit |
+| Broadcast | `broadcast.NewFake()` with `Server.RecordTo` (or directly as `notify.Publisher`) | `broadcast.Dispatched[E](fake)`, `Messages()`, `OnChannel(ch)`, `Reset()` |
+| External binaries | `engine.NewFake(name)` (module `contrib/engine`) | implements `engine.Runner` and bridges to `*engine.Tool` via `fake.Tool()`; `On`, `OnOnce`, `OnFunc`, `Calls()`, `Reset()`; unmatched calls fail with `engine.ErrUnexpectedCall` |
 | Cache | `cache.NewMemory(n)` | LRU + TTL, same `cache.Store` contract (`cache/cachetest`) |
 | Storage | `storage.NewMemory(base)` | same `storage.Disk` contract (`storage/storagetest`); the app has no disk service, the starter uses `UPLOADS_DISK=memory` |
 | SSE broker | an in-process `sse.Broker` (the suite itself uses one) | every broker passes `sse/ssetest`; a shared presence store passes `broadcast/presencetest` |

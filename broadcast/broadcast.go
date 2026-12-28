@@ -136,6 +136,7 @@ type Server struct {
 
 	mu    sync.RWMutex
 	rules map[kind][]rule
+	fake  *Fake
 
 	decMu   sync.Mutex
 	decData string
@@ -168,6 +169,16 @@ func New(cfg Config) *Server {
 
 // Close ends every subscription.
 func (s *Server) Close() { s.hub.Close() }
+
+// RecordTo makes Broadcast and Publish record into f instead of delivering
+// through the hub (tests; read typed events with [Dispatched]).
+// RecordTo(nil) restores normal delivery. Safe for concurrent use.
+func (s *Server) RecordTo(f *Fake) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.fake = f
+}
 
 // MaxChannels is the per-connection channel limit transports enforce.
 func (s *Server) MaxChannels() int { return s.cfg.MaxChannels }
@@ -503,6 +514,14 @@ func (s *Server) decodeEnvelope(data string) (envelope, bool) {
 
 // Broadcast publishes event on each of its channels.
 func (s *Server) Broadcast(ctx context.Context, event Event) error {
+	s.mu.RLock()
+	fake := s.fake
+	s.mu.RUnlock()
+
+	if fake != nil {
+		return fake.Broadcast(ctx, event)
+	}
+
 	if event == nil {
 		return errors.New("broadcast: nil event")
 	}
@@ -536,6 +555,14 @@ func (s *Server) Broadcast(ctx context.Context, event Event) error {
 // Publish sends one event named event with data (encoded as JSON) on
 // channel, for callers without an Event type.
 func (s *Server) Publish(ctx context.Context, channel, event string, data any) error {
+	s.mu.RLock()
+	fake := s.fake
+	s.mu.RUnlock()
+
+	if fake != nil {
+		return fake.Publish(ctx, channel, event, data)
+	}
+
 	b, err := json.Marshal(data)
 	if err != nil {
 		return fmt.Errorf("broadcast: encode %s: %w", event, err)
