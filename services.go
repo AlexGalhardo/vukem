@@ -148,6 +148,11 @@ func (a *App) Cache() (*cache.Cache, error) {
 		default:
 			a.cacheErr = fmt.Errorf("vukem: unknown CACHE_STORE %q (memory or database)", cfg.Store)
 		}
+
+		if a.cache != nil {
+			a.cache.SetLogger(a.Log)
+			a.addDrain(a.cache.Shutdown)
+		}
 	})
 
 	return a.cache, a.cacheErr

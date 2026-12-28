@@ -1,6 +1,6 @@
 # 010: Cache: `Flexible`, stale while revalidate
 
-- **Status:** todo
+- **Status:** done
 - **Track:** Core
 - **Effort:** S
 - **Depends on:** none
@@ -31,3 +31,14 @@ n, err := cache.Flexible(ctx, c, "posts:count", 5*time.Minute, 10*time.Minute, c
 - One refresh under many concurrent readers.
 - Shutdown waits for the refresh or cancels it within the limit; panics are recovered.
 - `fresh` greater than `stale` is an error.
+
+## What was built
+
+`cache.Flexible(ctx, c, key, fresh, stale, fn, opts...)` with `cache.RefreshTimeout`, `Cache.SetLogger` and `Cache.Shutdown`. Decisions:
+
+- Entries are stored under `<key>:~flexible` as the value plus the time it was computed. A suffix, so `ForgetPrefix` covers them without a change; `Forget` now deletes both keys.
+- A refresh writes only if the entry it read is still there (or expired by age while it computed), so a `Forget` or a newer write is not undone.
+- A caller that finds no value joins the refresh in flight through the same flight map as `Remember`; when that refresh was left to another server, it computes the value itself.
+- `app.Shutdown` drains the refreshes in a phase of its own before every hook: hooks run in reverse registration order, and a database opened after the cache would otherwise close first.
+- `stale` must be positive: "no expiry" has no meaning here.
+- Clock skew between servers moves the fresh boundary by the same amount.

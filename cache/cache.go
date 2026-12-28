@@ -7,8 +7,9 @@
 //	})
 //
 // [Cache] wraps a [Store] with a key prefix and adds Put, Forget,
-// Increment and distributed locks ([Cache.NewLock]); [Get], [Pull], [Add]
-// and [Remember] encode and decode typed values. Apps get one from app.Cache(),
+// Increment and distributed locks ([Cache.NewLock]); [Get], [Pull], [Add],
+// [Remember] and [Flexible] (stale while revalidate) encode and decode typed
+// values. Apps get one from app.Cache(),
 // configured by CACHE_STORE.
 //
 // See https://github.com/AlexGalhardo/vukem/blob/main/docs/subsystems.md#cache.
@@ -20,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -59,11 +61,19 @@ type Cache struct {
 
 	mu     sync.Mutex
 	flight map[string]*call
+	// The background refreshes of Flexible, for Shutdown.
+	cancels   map[*call]context.CancelFunc
+	refreshes sync.WaitGroup
+	closed    bool
+	log       *slog.Logger
 }
 
 // New returns a Cache; prefix namespaces keys ("app:").
 func New(store Store, prefix string) *Cache {
-	return &Cache{store: store, prefix: prefix, flight: map[string]*call{}}
+	return &Cache{
+		store: store, prefix: prefix,
+		flight: map[string]*call{}, cancels: map[*call]context.CancelFunc{},
+	}
 }
 
 // Store returns the backend. It is unprefixed and unencoded: keys must be
@@ -126,11 +136,11 @@ func (c *Cache) Put(ctx context.Context, key string, v any, ttl time.Duration) e
 	return c.store.Set(ctx, c.key(key), b, ttl)
 }
 
-// Forget deletes keys.
+// Forget deletes keys, with what [Flexible] stored under them.
 func (c *Cache) Forget(ctx context.Context, keys ...string) error {
-	full := make([]string, len(keys))
-	for i, k := range keys {
-		full[i] = c.key(k)
+	full := make([]string, 0, 2*len(keys))
+	for _, k := range keys {
+		full = append(full, c.key(k), c.key(k+flexibleSuffix))
 	}
 
 	return c.store.Delete(ctx, full...)
@@ -180,9 +190,34 @@ func Remember[T any](ctx context.Context, c *Cache, key string, ttl time.Duratio
 		return v, nil
 	}
 
+	return share(ctx, c, key,
+		func() (T, error) { return Remember(ctx, c, key, ttl, fn) },
+		func() (T, []byte, error) {
+			v, err := fn(ctx)
+			if err != nil {
+				return v, nil, err
+			}
+
+			b, err := json.Marshal(v)
+			if err != nil {
+				return v, nil, err
+			}
+
+			// The value is still good: the cache failure is only the leader's.
+			return v, b, c.store.Set(ctx, c.key(key), b, ttl)
+		})
+}
+
+// share runs lead once for the concurrent callers of flight in this process.
+// lead returns the value, its encoding for the callers that wait and the
+// error; they get the error only when there is no encoding. again starts a
+// waiter over when what it waited for computed nothing it can use.
+func share[T any](ctx context.Context, c *Cache, flight string,
+	again func() (T, error), lead func() (T, []byte, error),
+) (T, error) {
 	c.mu.Lock()
 
-	if cl, ok := c.flight[key]; ok {
+	if cl, ok := c.flight[flight]; ok {
 		c.mu.Unlock()
 
 		var zero T
@@ -193,11 +228,12 @@ func Remember[T any](ctx context.Context, c *Cache, key string, ttl time.Duratio
 			return zero, ctx.Err()
 		}
 
-		if cl.err != nil {
-			// The leader's context ended, not ours: compute it ourselves.
-			if ctx.Err() == nil &&
-				(errors.Is(cl.err, context.Canceled) || errors.Is(cl.err, context.DeadlineExceeded)) {
-				return Remember(ctx, c, key, ttl, fn)
+		if cl.val == nil {
+			// The leader's context ended, not ours, or a refresh was left
+			// to another server: compute it ourselves.
+			if ctx.Err() == nil && (errors.Is(cl.err, context.Canceled) ||
+				errors.Is(cl.err, context.DeadlineExceeded) || errors.Is(cl.err, errRefreshSkipped)) {
+				return again()
 			}
 
 			return zero, cl.err
@@ -211,7 +247,7 @@ func Remember[T any](ctx context.Context, c *Cache, key string, ttl time.Duratio
 	}
 
 	cl := &call{done: make(chan struct{})}
-	c.flight[key] = cl
+	c.flight[flight] = cl
 	c.mu.Unlock()
 
 	defer func() {
@@ -221,7 +257,7 @@ func Remember[T any](ctx context.Context, c *Cache, key string, ttl time.Duratio
 		}
 
 		c.mu.Lock()
-		delete(c.flight, key)
+		delete(c.flight, flight)
 		c.mu.Unlock()
 		close(cl.done)
 
@@ -230,21 +266,10 @@ func Remember[T any](ctx context.Context, c *Cache, key string, ttl time.Duratio
 		}
 	}()
 
-	v, err := fn(ctx)
-	if err != nil {
-		cl.err = err
-		return v, err
-	}
+	v, val, err := lead()
+	cl.val, cl.err = val, err
 
-	if cl.val, cl.err = json.Marshal(v); cl.err != nil {
-		return v, cl.err
-	}
-
-	if err := c.store.Set(ctx, c.key(key), cl.val, ttl); err != nil {
-		return v, err // the value is still good; report the cache failure
-	}
-
-	return v, nil
+	return v, err
 }
 
 // ErrNotAcquired is returned by Lock.Block when the wait expired.
