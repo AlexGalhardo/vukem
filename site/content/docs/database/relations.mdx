@@ -190,11 +190,34 @@ The unique index stops the same tag from being linked twice, even when two reque
 
 Keys can be any type the database driver accepts, including `uuid.UUID`: a `ManyToMany` whose models use UUID primary keys links and loads the same way as one with integer ids.
 
+### `HasManyThrough`: another model in the middle
+
+A country has posts through its users. The user holds `country_id`, and the post holds `user_id`.
+
+```go title="app/models/country.go"
+type Country struct {
+	orm.Model
+
+	Name      string
+	Posts     orm.HasManyThrough[Post, User] `json:"posts,omitzero" orm:"fk:country_id,through_fk:user_id"`
+	PostCount int64                          `json:"post_count" orm:"count:Posts"`
+}
+```
+
+`With("Posts")` loads the posts of every country with one query that joins the users. `HasOneThrough` is the same for a single row.
+
+- `fk` defaults to `<model>_id` on the model in between, and `through_fk` to `<through>_id` on the related model.
+- A soft-deleted user is never traversed: their posts do not appear, not even with `WithTrashed`.
+- `WithWhere`, `LimitPer`, `WithCount`, `WhereHas`, `JoinRelation` and nested paths work as with the other relations.
+- There is no `Attach` or `Sync`: you write the rows of the two models.
+- The model in between and the model that declares the relation need single-column keys.
+
 ### The `orm` tag
 
 | Option | Used by | Meaning |
 | --- | --- | --- |
-| `fk:<column>` | all four | `BelongsTo`: the column on this model. `HasOne`/`HasMany`: the column on the related model. `ManyToMany`: the pivot column for this model |
+| `fk:<column>` | all | `BelongsTo`: the column on this model. `HasOne`/`HasMany`: the column on the related model. `ManyToMany`: the pivot column for this model. Through relations: the column on the model in between |
+| `through_fk:<column>` | `HasOneThrough`, `HasManyThrough` | The column of the related model that holds the key of the model in between |
 | `rk:<column>` | `ManyToMany` | The pivot column for the related model |
 | `pivot:<table>` | `ManyToMany` | The pivot table |
 
@@ -240,7 +263,7 @@ So N posts with relations cost `1 + len(relations)` queries, plus one per many-t
 ### Narrowing and counting relations
 
 - `WithWhere[R](relation, fn)` narrows a relation's rows with the `Where` conditions, `OrderBy` and `LimitPer` of the query `fn` builds (`Limit`, `Offset`, joins, locks and projections are errors).
-- `WithCount("Comments")` fills the `int64` field tagged `orm:"count:Comments"` (not a column) with one `GROUP BY` query per relation. It supports `HasMany` and `ManyToMany`.
+- `WithCount("Comments")` fills the `int64` field tagged `orm:"count:Comments"` (not a column) with one `GROUP BY` query per relation. It supports `HasMany`, `ManyToMany` and `HasManyThrough`.
 - `WhereHas[R](relation, fn)` and `WhereDoesntHave[R](relation, fn)` filter the parents by an `EXISTS` subquery on the relation, so they never repeat rows. `LeftJoinRelation(name)` and `JoinRelation(name)` join a relation when you need its columns (see [joins](/docs/database/orm#joins-aggregates-and-subqueries)).
 
 ```go
@@ -268,7 +291,7 @@ posts, err := orm.QueryOf[models.Post](db).
 The database ranks the rows of each post with `ROW_NUMBER()` in one statement, after your filters and the soft delete.
 
 - `OrderBy` is required: without an order there is no "last three". Ties are broken by the primary key.
-- It works for `HasMany` and `ManyToMany`. A many-to-many relation then takes one statement instead of two.
+- It works for `HasMany`, `ManyToMany` and `HasManyThrough`. A many-to-many relation then takes one statement instead of two.
 - Outside `WithWhere` it is an error.
 
 ## Reading relations

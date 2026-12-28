@@ -8,9 +8,10 @@ import (
 
 // join is one JOIN clause; on holds quoted identifiers and column markers.
 type join struct {
-	kind  string // "INNER" or "LEFT"
-	table string
-	on    string
+	kind   string // "INNER" or "LEFT"
+	table  string
+	source string // a derived table to join instead of table
+	on     string
 }
 
 var joinOperators = map[string]bool{"=": true, "!=": true, "<>": true, "<": true, "<=": true, ">": true, ">=": true}
@@ -146,7 +147,9 @@ func (q Query[T]) addJoin(kind string, jm *meta, on string) Query[T] {
 
 // JoinRelation joins the related model of a relation declared on T (by
 // field name) with INNER JOIN, using the relation's keys. A many-to-many
-// relation joins the pivot table and then the related table. A "many"
+// relation joins the pivot table and then the related table, and a through
+// relation the model in between, live rows only, whose columns then belong
+// to the query. A "many"
 // relation repeats the rows of T: use Distinct or WhereHas to avoid that.
 func (q Query[T]) JoinRelation(name string) Query[T] { return q.joinRelation("INNER", name) }
 
@@ -183,6 +186,20 @@ func (q Query[T]) joinRelation(kind, name string) Query[T] {
 		return q.addJoin(kind, jm, q.quote(rk+"."+jm.pk)+" = "+q.quote(base+"."+rel.fk))
 	case relHasOne, relHasMany:
 		return q.addJoin(kind, jm, q.quote(rk+"."+rel.fk)+" = "+q.quote(base+"."+q.m.pk))
+	case relHasOneThrough, relHasManyThrough:
+		tm := metaOfType(rel.through)
+		if tm.table == jm.table {
+			return q.fail(fmt.Errorf("orm: %s is already joined; self joins need orm.Raw", tm.table))
+		}
+
+		if err := q.canJoin(tm.table); err != nil {
+			return q.fail(err)
+		}
+
+		q.scope = append(q.scope, tm)
+		q = q.addJoin(kind, tm, q.quote(tm.table+"."+rel.fk)+" = "+q.quote(base+"."+q.m.pk))
+
+		return q.addJoin(kind, jm, q.quote(rk+"."+rel.throughFK)+" = "+q.quote(tm.table+"."+tm.pk))
 	default:
 		if slices.ContainsFunc(q.joins, func(j join) bool { return j.table == rel.pivot }) {
 			return q.fail(fmt.Errorf("orm: %s is already joined; self joins need orm.Raw", rel.pivot))

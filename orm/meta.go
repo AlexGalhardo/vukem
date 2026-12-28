@@ -261,24 +261,30 @@ func (m *meta) applyTag(rt reflect.Type, f reflect.StructField, col string) (rea
 	return readonly, isULID, false
 }
 
-// checkRelations panics on a belongs-to without its foreign key column and on
-// a count field that does not name a HasMany or ManyToMany relation.
+// countable reports a relation WithCount can count.
+func (r relation) countable() bool {
+	return r.kind == relHasMany || r.kind == relManyToMany || r.kind == relHasManyThrough
+}
+
+// checkRelations panics on a belongs-to without its foreign key column, on a
+// through relation without its keys and on a count field that does not name a
+// relation WithCount supports.
 func (m *meta) checkRelations(rt reflect.Type) {
 	for _, r := range m.relations {
 		if _, ok := m.byColumn[r.fk]; r.kind == relBelongsTo && !ok {
 			panic(fmt.Sprintf("orm: %s.%s needs a %q column (or an orm:\"fk:...\" tag)", rt, r.name, r.fk))
 		}
+
+		if r.isThrough() {
+			checkThrough(rt, r)
+		}
 	}
 
 	for name := range m.counts {
-		if r, ok := m.relations[name]; !ok || r.kind != relHasMany && r.kind != relManyToMany {
-			panic(
-				fmt.Sprintf(
-					"orm: %s has a count field for %q, which is not a HasMany or ManyToMany relation",
-					rt,
-					name,
-				),
-			)
+		if r, ok := m.relations[name]; !ok || !r.countable() {
+			panic(fmt.Sprintf(
+				"orm: %s has a count field for %q, which is not a HasMany, ManyToMany or HasManyThrough relation",
+				rt, name))
 		}
 	}
 }

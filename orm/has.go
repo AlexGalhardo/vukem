@@ -65,6 +65,16 @@ func whereHas[T, R any](q Query[T], name string, fn func(Query[R]) Query[R], not
 		sub = sub.addCond(false, sub.quote(rm.table+"."+rm.pk)+" = "+sub.quote(base+"."+rel.fk))
 	case relHasOne, relHasMany:
 		sub = sub.addCond(false, sub.quote(rm.table+"."+rel.fk)+" = "+sub.quote(base+"."+q.m.pk))
+	case relHasOneThrough, relHasManyThrough:
+		// A derived table, so the model in between may be the table of
+		// either side.
+		sub = sub.clone()
+		sub.joins = append(sub.joins, join{
+			kind: "INNER", table: "vukem_link",
+			source: "(" + throughLink(sub.ex.Dialect(), metaOfType(rel.through), rel, 0) + ") AS vukem_link",
+			on:     "vukem_link.vukem_child = " + sub.quote(rm.table+"."+rel.throughFK),
+		})
+		sub = sub.addCond(false, "vukem_link."+parentColumn+" = "+sub.quote(base+"."+q.m.pk))
 	default:
 		// The pivot joins in, which also makes the related columns of fn
 		// render qualified.

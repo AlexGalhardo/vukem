@@ -539,16 +539,56 @@ _, err = plain.User.Get()          // orm.ErrNotLoaded: relations are never lazy
 | `BelongsTo[T]` | column `<field>_id` on this model → `T`'s primary key | `fk:author_id` |
 | `HasOne[T]` / `HasMany[T]` | column `<model>_id` on `T` → this primary key | `fk:owner_id` |
 | `ManyToMany[T]` | pivot `<a>_<b>` (singular snake names, sorted), columns `<model>_id`, `<t>_id` | `pivot:taggings,fk:post_id,rk:tag_id` |
+| `HasOneThrough[T, Through]` / `HasManyThrough[T, Through]` | column `<model>_id` on `Through`, column `<through>_id` on `T` | `fk:country_id,through_fk:user_id` |
 
 - `With` works for `Get`, `First`, `Find`, `Paginate` and `CursorPaginate` (not `Each`): one query per relation batched with `IN` (chunks of 500), two for many-to-many. N rows with two relations cost 3 queries, which the conformance suite asserts on SQLite and Postgres.
 - Soft-deleted related rows are not loaded. Unknown relation names are query errors.
+- Through relations reach `T` by way of `Through` ([below](#through-another-model)).
 - Relation fields are not columns; with `json:",omitzero"` they appear in JSON only when loaded.
 - Pivot writes: `orm.Attach(ctx, db, &post, "Tags", 1, 2)` (skips ids already linked), `orm.Detach(ctx, db, &post, "Tags", 2)` (no ids: all), `orm.Sync(ctx, db, &post, "Tags", 1, 3)` (exact set, in a transaction).
 - Relation keys of a type that implements `driver.Valuer` (such as `uuid.UUID`) are matched by their column form, so `With`, `Attach` and `Sync` work with UUID keys stored as text or as the PostgreSQL `uuid` type; a `BINARY(16)` key is not supported.
 - Nested eager loading: `With("Comments.User")` loads `Comments`, then `User` of every loaded comment (3 queries for N posts); `With("Comments", "Comments.User")` does not load `Comments` twice. Each level loads all its rows unless `LimitPer` cuts them.
 - `WithWhere[R](relation, fn)` narrows a relation's rows with the `Where` conditions, `OrderBy` and `LimitPer` of the query `fn` builds (`Limit`, `Offset`, joins, locks and projections are errors).
 - `LimitPer(n)` keeps the first `n` rows of each parent ([below](#a-limit-per-parent)).
-- `WithCount("Comments")` fills the `int64` field tagged `orm:"count:Comments"` (not a column) with one `GROUP BY` query per relation; it supports `HasMany` and `ManyToMany`.
+- `WithCount("Comments")` fills the `int64` field tagged `orm:"count:Comments"` (not a column) with one `GROUP BY` query per relation; it supports `HasMany`, `ManyToMany` and `HasManyThrough`.
+
+### Through another model
+
+A country has posts through its users: `users.country_id` and `posts.user_id`.
+
+```go
+type Country struct {
+	orm.Model
+
+	Posts     orm.HasManyThrough[Post, User] `json:"posts,omitzero" orm:"fk:country_id,through_fk:user_id"`
+	PostCount int64                          `json:"post_count" orm:"count:Posts"`
+}
+```
+
+`With("Posts")` is one statement, whatever the number of countries:
+
+```sql
+SELECT "id", "user_id", "title", "deleted_at", vukem_parent
+FROM "posts" INNER JOIN (
+	SELECT "country_id" AS vukem_parent, "id" AS vukem_child
+	FROM "users" WHERE "country_id" IN ($1, $2) AND "deleted_at" IS NULL
+) AS vukem_link ON vukem_link.vukem_child = "posts"."user_id"
+WHERE "deleted_at" IS NULL ORDER BY "id"
+```
+
+| Method | With a through relation |
+| --- | --- |
+| `With`, nested paths, `WithWhere` | Yes |
+| `LimitPer` | `HasManyThrough` |
+| `WithCount` | `HasManyThrough`, into an `orm:"count:..."` field |
+| `WhereHas`, `WhereDoesntHave` | Yes: an `EXISTS` that joins the same derived table |
+| `JoinRelation`, `LeftJoinRelation` | Yes: joins `Through` (live rows only), then `T`; `Through`'s columns may be used in `Where` |
+| `Attach`, `Detach`, `Sync` | No: write the models themselves |
+
+- A soft-deleted row of `Through` is never traversed, even with `WithTrashed`, which applies to `T` only.
+- `Through` needs a single-column primary key, and so does the model that declares the relation. UUID keys work; composite keys are refused.
+- A key that does not exist on `Through` or on `T` panics when the model is first checked, as any invalid model.
+- `T` and `Through` may be the same table (grandchildren of a tree) in `With` and `WithCount`.
 
 ### A limit per parent
 
@@ -574,7 +614,7 @@ The statement is the same on SQLite, PostgreSQL and MySQL apart from quoting and
 
 - The filters of `WithWhere` and the soft delete apply before the ranking.
 - `OrderBy` is required, and ties are broken by the primary key, ascending. Where the order column holds `NULL`, the dialects place it differently, as with any `OrderBy`.
-- It works for `HasMany` and `ManyToMany`. A many-to-many relation then takes one statement, which joins the pivot, instead of two.
+- It works for `HasMany`, `ManyToMany` and `HasManyThrough`. A many-to-many relation then takes one statement, which joins the pivot, instead of two.
 - On any other query `LimitPer` is an error.
 - It needs window functions (`Capabilities.WindowFunctions`): SQLite, PostgreSQL, MySQL 8 and MariaDB 10.2+ have them. A third-party dialect that does not report them gets an error.
 
@@ -791,7 +831,7 @@ Checked against the code for v0.50.0. Until one of these lands, the workaround i
 | Area | Missing today | Workaround |
 | --- | --- | --- |
 | Query shape | `RIGHT`/`FULL` joins, self joins and table aliases, CTEs, `UNION`, window functions (apart from `LimitPer`) | `orm.Raw` |
-| Relations | Polymorphic and has-many-through relations | Load the second level with its own query |
+| Relations | Polymorphic relations | Load the second level with its own query |
 | Writes | Find-or-create (two hidden queries; `Upsert` covers most uses), automatic retry on a serialization failure | `db.ExecContext` inside `db.Tx` |
 | Migrations | `migrate:diff` does not compare string lengths, indexes or foreign keys and sees a renamed table as a drop plus a create; `migrate:check` does not read `s.Raw` | Write the migration by hand |
 
