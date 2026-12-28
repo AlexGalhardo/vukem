@@ -1,0 +1,152 @@
+---
+title: Durable workflows
+description: Multi-step flows that sleep for days, wait for single-use resume tokens and replay safely across restarts, in the experimental contrib/workflow module.
+---
+
+<Callout type="warning" title="Experimental module">
+`contrib/workflow` is experimental while its API settles in real applications. It lives in its own Go module so the core framework never imports it.
+</Callout>
+
+A flow that spans days — send a welcome email, wait 72 hours, wait for manager approval, then send a follow-up — quickly turns into status columns, cron sweeps and ad-hoc locks. `contrib/workflow` lets you write that flow as plain Go code backed by Vukem's [queue](/docs/digging-deeper/queue) and [database](/docs/database/overview).
+
+```sh
+go get github.com/AlexGalhardo/vukem/contrib/workflow
+```
+
+## Quick start
+
+Define a workflow struct with a stable `Name()` and a `Handle(run *workflow.Run) error` method:
+
+```go title="app/workflows/onboard.go"
+package workflows
+
+import (
+	"context"
+	"time"
+
+	"github.com/AlexGalhardo/vukem/contrib/workflow"
+)
+
+type Onboard struct {
+	UserID int64 `json:"user_id"`
+}
+
+func (Onboard) Name() string { return "onboard" }
+
+func (o Onboard) Handle(run *workflow.Run) error {
+	if err := run.Do("send welcome", func(ctx context.Context) error {
+		return sendWelcome(ctx, o.UserID, run.IdempotencyKey("send welcome"))
+	}); err != nil {
+		return err
+	}
+
+	if err := run.Sleep("wait", 72*time.Hour); err != nil {
+		return err
+	}
+
+	return run.Do("send follow up", func(ctx context.Context) error {
+		return sendFollowUp(ctx, o.UserID, run.IdempotencyKey("send follow up"))
+	})
+}
+```
+
+Wire the engine on your database and queue (use `memory` or `database`, because `sync` cannot delay jobs):
+
+```go title="app/workflows/setup.go"
+package workflows
+
+import (
+	"context"
+
+	"github.com/AlexGalhardo/vukem/contrib/workflow"
+	"github.com/AlexGalhardo/vukem/database"
+	"github.com/AlexGalhardo/vukem/queue"
+)
+
+func NewEngine(ctx context.Context, db *database.DB, q *queue.Queue) (*workflow.Engine, error) {
+	eng, err := workflow.New(db, q, workflow.Options{})
+	if err != nil {
+		return nil, err
+	}
+
+	if err := eng.CreateTables(ctx); err != nil {
+		return nil, err
+	}
+
+	if err := eng.Register(workflow.Define[Onboard]()); err != nil {
+		return nil, err
+	}
+
+	return eng, nil
+}
+```
+
+Start a run with `eng.Start(ctx, Onboard{UserID: 42})` (or `eng.StartTx(ctx, tx, ...)` inside a transaction). For handlers that close over app dependencies (`*database.DB`, mailer), register them with `workflow.Handle[In](name, fn)` and start them with `eng.StartNamed` / `eng.StartNamedTx`.
+
+Apps managing schema with `vukem migrate` can include `workflow.Migrations(workflow.Options{})` instead of calling `CreateTables`.
+
+## Steps, replay and idempotency
+
+- `run.Do(name, fn)` runs a side-effecting step with no return value.
+- `workflow.Step[T](run, name, fn)` runs a step whose JSON-serializable result `T` is stored in `workflow_steps` and returned directly on replay without calling `fn` again.
+- **At least once.** If a worker crashes after an external side effect (sending an email, charging a card) and before the step commits, the step runs again on replay. Pass `run.IdempotencyKey(stepName)` to external APIs so retries stay idempotent.
+
+## Waiting for an external event
+
+`workflow.Wait[T]` pauses the workflow until your app calls `workflow.Resume[T]` with a single-use resume token, or until `Timeout` elapses (`workflow.ErrWaitTimeout`):
+
+```go title="app/workflows/approval.go"
+package workflows
+
+import (
+	"context"
+	"time"
+
+	"github.com/AlexGalhardo/vukem/contrib/workflow"
+)
+
+type Approval struct {
+	Approved bool   `json:"approved"`
+	By       string `json:"by"`
+}
+
+func RequestApproval(run *workflow.Run, email string) (Approval, error) {
+	return workflow.Wait[Approval](run, "manager approval", workflow.WaitOptions{
+		Timeout: 7 * 24 * time.Hour,
+		OnToken: func(ctx context.Context, token string) error {
+			return sendApprovalLink(ctx, email, token)
+		},
+	})
+}
+```
+
+When the manager submits the approval, call `workflow.Resume(ctx, eng, token, Approval{Approved: true, By: "alice"})`.
+
+- Resume tokens are cryptographically random (`crypto/rand`), single-use, stored only as a SHA-256 hash and compared in constant time (`crypto/subtle.ConstantTimeCompare`).
+- Raw tokens are never written to the database, logs or error messages.
+- On replay after `Resume`, `Wait` returns the stored `Approval` without calling `OnToken` again.
+
+## Determinism rules
+
+Replay runs your workflow from the top and matches each step against the recorded sequence:
+
+- Every step name in a run must be non-empty (`workflow.ErrInvalidStepName`) and unique (`workflow.ErrDuplicateStepName`).
+- Reordering steps, renaming a completed step, changing a `Do` to a `Sleep`, or removing trailing steps with runs in flight fails the run permanently with `workflow.ErrStepMismatch` (wrapping `workflow.ErrNonDeterministic`) without corrupting its history.
+- When changing a workflow with runs in flight, register the new behaviour under a new workflow name (e.g. `"onboard.v2"`) and let existing `"onboard"` runs finish.
+
+## Inspection, cancellation and recovery
+
+- `eng.Inspect(ctx, id)` returns the run summary, JSON input and every recorded step.
+- `eng.List(ctx, workflow.ListFilter{Name, Status, Limit})` lists runs newest first.
+- `eng.Cancel(ctx, id)` cancels the run, invalidates open resume tokens and stops any in-process step.
+- `eng.RecoverStalled(ctx)` re-queues runs whose worker lease expired (`Options.LeaseTTL`, default 5 minutes), whose sleep wake time passed or whose wait timed out. Schedule it periodically.
+- `eng.Prune(ctx, before)` deletes terminal runs (`completed`, `failed`, `cancelled`) older than `before` along with their steps and waits.
+
+Parallel steps and workflow inboxes are intentionally not part of the first version.
+
+## Next steps
+
+<CardGroup cols="2">
+<Card title="Queues" href="/docs/digging-deeper/queue" icon="layers">Jobs, chains, batches and workers.</Card>
+<Card title="Task scheduling" href="/docs/digging-deeper/scheduler" icon="zap">Schedule RecoverStalled and Prune.</Card>
+</CardGroup>
