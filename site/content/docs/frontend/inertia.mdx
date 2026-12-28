@@ -235,6 +235,7 @@ Every page object carries these fields. Most are filled for you by the prop type
 | `deferredProps`, `rescuedProps` | `Defer`, `Rescue` |
 | `mergeProps`, `prependProps`, `deepMergeProps`, `matchPropsOn`, `scrollProps` | `Merge`, `DeepMerge`, `Scroll` and their methods |
 | `onceProps` | `Once` |
+| `liveProps` | `Live` and `.Live()` / `.Throttle()` |
 | `flash` | `inertia.Flash` |
 | `encryptHistory`, `clearHistory`, `preserveFragment` | `EncryptHistory`, `ClearHistory`, `PreserveFragment` |
 
@@ -266,6 +267,7 @@ An error from the closure fails the whole response, unless the prop is wrapped w
 | `inertia.DeepMerge(v)` | sent | the client merges it deeply |
 | `inertia.Once(v)` | sent once | skipped while the client already has it |
 | `inertia.Scroll(v, meta)` | sent | merged for infinite scrolling |
+| `inertia.Live(v, channel, events...)` | sent, listed in `liveProps` | reloaded by the client when a broadcast event arrives |
 
 A <Term tip="A follow-up Inertia request that asks the server for only some props of the same component, for example router.reload({ only: ['stats'] }).">partial reload</Term> is a visit to the same component with `X-Inertia-Partial-Component` and `X-Inertia-Partial-Data` (or `-Except`) headers.
 
@@ -288,6 +290,8 @@ Every constructor returns a `*inertia.Prop`, and its methods refine it. Each met
 | `.Fresh()` | Send a once prop even when the client has it |
 | `.Until(t)` | Expire a once prop at `t`; the client refreshes it afterwards |
 | `.Wrapper(key)` | Name of a scroll prop's item array (default `"data"`) |
+| `.Live(channel, events...)` | Reload the prop when any of `events` arrives on `channel` (chain to add more channels or combine with `Defer`/`Optional`) |
+| `.Throttle(d)` | Collapse bursts of live events into one partial reload per `d` (emitted as `throttle` in ms) |
 
 ```go title="app/controllers/post_controller.go"
 return inertia.Render(c, "Posts/Index", inertia.Props{
@@ -310,6 +314,75 @@ On the first visit the client receives `posts` and `categories`, sees `"deferred
 - Nested `map[string]any` and `inertia.Props` values resolve recursively, so a closure or a prop type inside them works.
 - A top-level key with dots unpacks: `"user.name": "Ana"` becomes `{"user": {"name": "Ana"}}`.
 - Partial reloads filter by dotted path: `only: ["user.name"]` sends just that leaf. The client may also send `X-Inertia-Reset` to stop merging a prop.
+
+### Live props
+
+A page that reflects background work (an order changing status, a job finishing) can refresh individual props automatically using Inertia v3's `liveProps` protocol (`@inertiajs/core` 3.11+). Wrap the prop with `inertia.Live(value, channel, events...)`:
+
+```go title="app/controllers/order_controller.go"
+return inertia.Render(c, "Orders/Show", inertia.Props{
+	"order": inertia.Live(func(ctx context.Context) (any, error) {
+		return oc.loadOrder(ctx, c.Param("id"))
+	}, "private-orders."+c.Param("id"), "order.updated").
+		Throttle(500 * time.Millisecond),
+})
+```
+
+Channel names follow package `broadcast`'s prefix convention: `"private-orders.42"` emits `{"name": "orders.42", "type": "private"}`, `"presence-room.7"` emits `"presence"`, and unprefixed names emit `"public"`. You can chain `.Live(...)` onto `Defer`, `Optional`, `Merge` or `Once` (or call `.Live(...)` again to listen on another channel). For `Optional` and `Defer` props, `liveProps` still emits the listeners on the first load without running the lazy closure, so the client subscribes right away.
+
+Broadcast events carry **no** prop payload (`__inertia.props` is intentionally not used). When a broadcast event arrives, the client triggers a normal partial reload (`only: ["order"]`) through your route and its authorization checks, and channel authorization stays in `broadcast.Server`: a user without access to the private channel receives no refresh signal.
+
+On the client, wire Inertia's live transport to `websocket.NewPusher` (see [Pusher protocol and Laravel Echo](/docs/digging-deeper/broadcasting#pusher-protocol-and-laravel-echo)) using either `pusher({ client })` from `@inertiajs/core/pusher` or `echo()`:
+
+```tsx title="resources/js/app.tsx"
+import { createInertiaApp } from "@inertiajs/react";
+import { pusher } from "@inertiajs/core/pusher";
+import Pusher from "pusher-js";
+
+const pusherClient = new Pusher("vukem-app", {
+  wsHost: window.location.hostname,
+  wsPort: Number(window.location.port || 80),
+  wssPort: Number(window.location.port || 443),
+  forceTLS: window.location.protocol === "https:",
+  enabledTransports: ["ws", "wss"],
+  channelAuthorization: { endpoint: "/broadcasting/auth", transport: "ajax" },
+});
+
+createInertiaApp({
+  defaults: { live: { transport: pusher({ client: pusherClient }) } },
+});
+```
+
+With Laravel Echo already configured on `window.Echo`, pass `live: { transport: echo() }` instead.
+
+### Polling with `usePoll`
+
+When WebSockets or SSE are overkill (a dashboard metric refreshed every 5 seconds, a job status page with light traffic), Inertia's `usePoll` hook handles polling with **no extra server code**. Pair `usePoll` with `only` partial reloads and lazy prop closures in Go so only the polled prop runs its query:
+
+```go title="app/controllers/job_controller.go"
+return inertia.Render(c, "Jobs/Show", inertia.Props{
+	"job": func(ctx context.Context) (any, error) {
+		return jc.loadJob(ctx, c.Param("id"))
+	},
+	"logs": jc.loadInitialLogs(c.Context(), c.Param("id")),
+})
+```
+
+```tsx title="resources/js/pages/Jobs/Show.tsx"
+import { usePoll } from "@inertiajs/react";
+
+export default function Show({ job }: { job: { status: string } }) {
+  const { stop } = usePoll(3000, { only: ["job"] });
+
+  if (job.status === "done") {
+    stop();
+  }
+
+  return <p>Status: {job.status}</p>;
+}
+```
+
+`usePoll` pauses automatically while the tab is hidden (pass `{ keepAlive: true }` to keep polling in the background) and cancels cleanly on unmount. Because `only: ["job"]` sends `X-Inertia-Partial-Data: job`, `logs` is skipped on every poll tick.
 
 ## Shared props
 
