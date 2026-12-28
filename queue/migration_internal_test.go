@@ -17,8 +17,8 @@ func TestMigrationMatchesCreateTablesDDL(t *testing.T) {
 	t.Parallel()
 
 	migs := Migrations(DatabaseOptions{})
-	if len(migs) != 2 {
-		t.Fatalf("Migrations() = %d migrations, want 2", len(migs))
+	if len(migs) != 3 {
+		t.Fatalf("Migrations() = %d migrations, want 3", len(migs))
 	}
 
 	for _, dl := range []database.Dialect{database.SQLite, database.Postgres, database.MySQL} {
@@ -43,6 +43,16 @@ func TestMigrationMatchesCreateTablesDDL(t *testing.T) {
 		}
 		if diff := cmp.Diff(want, added); diff != "" {
 			t.Errorf("%s: meta migration SQL (-want +got):\n%s", dl.Name(), diff)
+		}
+
+		batches, err := schema.Record(dl, migs[2].Up)
+		if err != nil {
+			t.Fatalf("Record(%s, batches) = %v", dl.Name(), err)
+		}
+
+		want = batchTableDDL(dl, DefaultBatchesTable)
+		if diff := cmp.Diff(want, batches); diff != "" {
+			t.Errorf("%s: batch migration SQL (-want +got):\n%s", dl.Name(), diff)
 		}
 	}
 }

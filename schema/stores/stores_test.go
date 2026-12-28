@@ -68,7 +68,8 @@ func TestMigrationsAreTheStoreMigrations(t *testing.T) {
 	}
 
 	want := []string{
-		queue.MigrationID, queue.MetaMigrationID, session.MigrationID, cache.MigrationID, webhook.MigrationID,
+		queue.MigrationID, queue.MetaMigrationID, queue.BatchMigrationID,
+		session.MigrationID, cache.MigrationID, webhook.MigrationID,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("Migrations() ids (-want +got):\n%s", diff)
@@ -119,11 +120,11 @@ func TestMigrateCreatesEveryTable(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(ran) != 5 {
-		t.Fatalf("Up() ran %d migrations, want 5", len(ran))
+	if len(ran) != 6 {
+		t.Fatalf("Up() ran %d migrations, want 6", len(ran))
 	}
 
-	want := []string{"cache", "failed_jobs", "jobs", "migrations", "sessions", "webhook_deliveries"}
+	want := []string{"cache", "failed_jobs", "job_batches", "jobs", "migrations", "sessions", "webhook_deliveries"}
 	if diff := cmp.Diff(want, tableNames(t, db)); diff != "" {
 		t.Errorf("tables after migrate (-want +got):\n%s", diff)
 	}
@@ -159,7 +160,7 @@ func TestMigrateCreatesRenamedTables(t *testing.T) {
 	}
 
 	want := []string{
-		"migrations", "vukem_cache", "vukem_failed_jobs", "vukem_jobs",
+		"job_batches", "migrations", "vukem_cache", "vukem_failed_jobs", "vukem_jobs",
 		"vukem_sessions", "vukem_webhook_deliveries",
 	}
 	if diff := cmp.Diff(want, tableNames(t, db)); diff != "" {

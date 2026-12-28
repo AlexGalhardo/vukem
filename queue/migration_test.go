@@ -37,7 +37,7 @@ func TestMigrationSchemaMatchesCreateTables(t *testing.T) {
 	migrated := openSQLite(t)
 	migrateQueue(t, migrated)
 
-	tables := []string{queue.DefaultTable, queue.DefaultFailedTable}
+	tables := []string{queue.DefaultTable, queue.DefaultFailedTable, queue.DefaultBatchesTable}
 	want := testutil.SQLiteSchema(t, booted.SQL(), tables...)
 	got := testutil.SQLiteSchema(t, migrated.SQL(), tables...)
 
@@ -95,8 +95,8 @@ func TestMigrationAdoptsBootCreatedTables(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(st) != 2 || !st[0].Ran || st[0].Changed || !st[1].Ran || st[1].Changed {
-		t.Fatalf("Status() = %+v, want two applied, unchanged migrations", st)
+	if len(st) != 3 || !st[0].Ran || st[0].Changed || !st[1].Ran || st[1].Changed || !st[2].Ran || st[2].Changed {
+		t.Fatalf("Status() = %+v, want three applied, unchanged migrations", st)
 	}
 }
 
@@ -117,7 +117,7 @@ func TestMigrationRollbackDropsTables(t *testing.T) {
 		t.Fatalf("Rollback() = %v", err)
 	}
 
-	for _, table := range []string{queue.DefaultTable, queue.DefaultFailedTable} {
+	for _, table := range []string{queue.DefaultTable, queue.DefaultFailedTable, queue.DefaultBatchesTable} {
 		var n int
 		if err := db.QueryRowContext(t.Context(),
 			`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&n); err != nil {

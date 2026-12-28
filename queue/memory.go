@@ -19,6 +19,7 @@ type Memory struct {
 	ready    []*Message
 	reserved map[string]*Message
 	failed   []Message
+	batches  map[string]*memoryBatch
 }
 
 // NewMemory returns an empty in-memory driver.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 )
 
 // JobProgress is one progress report of a running job, delivered to the
@@ -116,14 +117,15 @@ var ErrNotRunning = errors.New("queue: job is not running in this process")
 // then fails with.
 var ErrCancelled = errors.New("queue: job cancelled")
 
-// runningJob is a job attempt registered so Cancel can stop it.
+// runningJob is a job attempt registered so Cancel and CancelBatch can stop it.
 type runningJob struct {
-	cancel context.CancelCauseFunc
+	batchID string
+	cancel  context.CancelCauseFunc
 }
 
 // track registers the attempt of id and returns the function that removes it.
-func (q *Queue) track(id string, cancel context.CancelCauseFunc) func() {
-	rj := &runningJob{cancel: cancel}
+func (q *Queue) track(id, batchID string, cancel context.CancelCauseFunc) func() {
+	rj := &runningJob{batchID: batchID, cancel: cancel}
 
 	q.runMu.Lock()
 	if q.running == nil {
@@ -140,6 +142,22 @@ func (q *Queue) track(id string, cancel context.CancelCauseFunc) func() {
 		if q.running[id] == rj {
 			delete(q.running, id)
 		}
+	}
+}
+
+// cancelBatchRunning cancels every in-process member job of batchID.
+func (q *Queue) cancelBatchRunning(batchID string) {
+	q.runMu.Lock()
+	var cancels []context.CancelCauseFunc
+	for id, rj := range q.running {
+		if rj.batchID == batchID && strings.HasPrefix(id, "b:"+batchID+":") {
+			cancels = append(cancels, rj.cancel)
+		}
+	}
+	q.runMu.Unlock()
+
+	for _, cancel := range cancels {
+		cancel(errBatchCancelled)
 	}
 }
 

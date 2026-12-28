@@ -325,6 +325,48 @@ The steps that did not run stay with the failed job. `queue:retry` resumes the c
 
 In the jobs table, a chained job has the kind `vukem.chain:<kind>`. A worker of an older release does not know it and moves the job to the failed jobs with the rest of the chain, so nothing is lost during a rolling deploy.
 
+## Job batches
+
+"Convert 200 files in parallel, then notify the user" is a **batch**: a group of jobs tracked under one id, with `Then`, `Catch` and `Finally` jobs that survive a restart.
+
+```go title="app/controllers/import_controller.go"
+id, err := q.DispatchBatch(ctx, queue.Batch{
+	Name:          "convert-files",
+	Jobs:          jobsList,
+	Then:          jobs.NotifyDone{ImportID: importID},
+	Catch:         jobs.NotifyFailed{ImportID: importID},
+	Finally:       jobs.CleanupImport{ImportID: importID},
+	AllowFailures: true,
+}, queue.OnQueue("media"))
+```
+
+- Every kind (`Jobs`, `Then`, `Catch`, `Finally`) is checked at dispatch. `queue.Unique` and `queue.Debounce` are refused (`queue.ErrBatchOption`); `queue.Delay` holds back only the member jobs.
+- Inside any member job or callback, `queue.BatchIDFrom(ctx)` returns the batch id. Inside `Catch` (and `Finally` after a failure), `queue.FailureFrom(ctx)` returns the first failed member.
+- Each member settles atomically against a per-index bitset, so concurrent workers, stale-reservation takeovers and retried failed jobs never double-count or run `Then`, `Catch` or `Finally` more than once.
+- An empty batch (`len(Jobs) == 0`) finishes immediately and queues `Then` and `Finally`.
+- With `AllowFailures: false` (the default), the first final failure cancels the batch and drops waiting member jobs; with `AllowFailures: true`, the rest keep running, `Catch` runs once on the first failure, `Then` does not run and `Finally` runs once all jobs settle.
+- `q.DispatchBatchTx(ctx, tx, batch, opts...)` ties the batch and its jobs to your database transaction.
+
+Check progress, cancel or prune old batches:
+
+```go title="app/controllers/import_controller.go"
+status, err := q.BatchStatus(ctx, id)
+if err != nil {
+	return err
+}
+// status.Total, status.Pending, status.Failed, status.Cancelled,
+// status.Finished(), status.Progress()
+
+err = q.CancelBatch(ctx, id)
+pruned, err := q.PruneBatches(ctx, time.Now().Add(-7*24*time.Hour))
+```
+
+- `CancelBatch` marks the batch cancelled, drops waiting member jobs, cancels in-process running member jobs with `queue.ErrCancelled` and queues `Finally` once in-flight jobs finish.
+- `PruneBatches` deletes finished or cancelled batches older than the cutoff and never touches active ones.
+- When [scoping propagators](#carrying-the-tenant-and-the-request-id) are registered, `BatchStatus` and `CancelBatch` require the matching scope (returning `queue.ErrBatchNotFound` otherwise), and callbacks inherit the batch's propagated values.
+
+`memory`, `database` and `queue.Fake` support batches (`queue.Batcher`). `sync` runs a batch inline during `DispatchBatch` (and returns `queue.ErrBatchUnsupported` for status, cancel and prune); Redis returns `queue.ErrBatchUnsupported`. On `database`, `CreateTables` and `queue.Migrations` create `job_batches` (`queue.BatchMigrationID`); a database without the table keeps running regular jobs and refuses batches with `queue.ErrNoBatchTable`.
+
 ## Carrying the tenant and the request id
 
 A job runs later, in a worker that knows nothing about the request that dispatched it. A **propagator** carries one value across: read from the context at dispatch, put back into the context of the job.

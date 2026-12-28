@@ -30,7 +30,7 @@ const MetaMigrationID = "20261228000000_vukem_add_queue_meta"
 // never fails on a conflicting statement; rolling back the first drops both
 // tables.
 func Migrations(o DatabaseOptions) []schema.Migration {
-	jobs, failed := tableNames(o)
+	jobs, failed, batches := tableNames(o)
 
 	return []schema.Migration{{
 		ID:       MigrationID,
@@ -68,7 +68,44 @@ func Migrations(o DatabaseOptions) []schema.Migration {
 
 			return s.DropIfExists(jobs)
 		},
-	}, metaMigration(jobs, failed)}
+	}, metaMigration(jobs, failed), batchMigration(batches)}
+}
+
+// batchMigration creates the job batches table when missing.
+func batchMigration(batches string) schema.Migration {
+	return schema.Migration{
+		ID:       BatchMigrationID,
+		AnyOrder: true,
+		Up: func(s *schema.Schema) error {
+			if err := checkTables(batches); err != nil {
+				return err
+			}
+
+			has, err := s.HasTable(batches)
+			if err != nil {
+				return fmt.Errorf("queue: look for table %s: %w", batches, err)
+			}
+
+			if has {
+				return nil
+			}
+
+			for _, stmt := range batchTableDDL(s.SQLDialect(), batches) {
+				if err := s.Raw(stmt); err != nil {
+					return err
+				}
+			}
+
+			return nil
+		},
+		Down: func(s *schema.Schema) error {
+			if err := checkTables(batches); err != nil {
+				return err
+			}
+
+			return s.DropIfExists(batches)
+		},
+	}
 }
 
 // metaMigration adds the meta column to the tables that miss it.

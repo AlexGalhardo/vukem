@@ -65,6 +65,32 @@ func (f *Fake) FailAndPush(ctx context.Context, m *Message, next []*Message) err
 	return err
 }
 
+// CreateBatch implements Batcher and records the batch's initial jobs.
+func (f *Fake) CreateBatch(ctx context.Context, ex database.Executor, rec *BatchRecord, jobs []*Message) error {
+	err := f.Memory.CreateBatch(ctx, ex, rec, jobs)
+	f.record(jobs, err)
+
+	return err
+}
+
+// CancelBatch implements Batcher and records any Finally job queued.
+func (f *Fake) CancelBatch(ctx context.Context, id, scope string) ([]*Message, error) {
+	callbacks, err := f.Memory.CancelBatch(ctx, id, scope)
+	f.record(callbacks, err)
+
+	return callbacks, err
+}
+
+// SettleBatchJob implements Batcher and records any callbacks queued.
+func (f *Fake) SettleBatchJob(ctx context.Context, m *Message, batchID string, index int,
+	outcome BatchOutcome, failure *Failure,
+) ([]*Message, error) {
+	callbacks, err := f.Memory.SettleBatchJob(ctx, m, batchID, index, outcome, failure)
+	f.record(callbacks, err)
+
+	return callbacks, err
+}
+
 func (f *Fake) record(ms []*Message, err error) {
 	if err != nil {
 		return
@@ -89,7 +115,7 @@ func (f *Fake) Messages() []Message {
 	copy(out, f.sent)
 
 	for i := range out {
-		if kind, payload, _, err := unwrapMessage(&out[i]); err == nil {
+		if kind, payload, err := unwrapDisplay(&out[i]); err == nil {
 			out[i].Kind, out[i].Payload = kind, payload
 		}
 	}
