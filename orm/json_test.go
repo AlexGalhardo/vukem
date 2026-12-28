@@ -396,3 +396,16 @@ func TestSecurity_A01_WhereJSONKeepsScope(t *testing.T) {
 		t.Errorf("scoped names (-want +got):\n%s", diff)
 	}
 }
+
+func TestJSONValueDoesNotEscapeHTML(t *testing.T) {
+	t.Parallel()
+
+	val, err := JSON[[]string]{V: []string{"<a&b>"}}.Value()
+	if err != nil {
+		t.Fatalf("Value() = %v", err)
+	}
+
+	if got, want := val, `["<a&b>"]`; got != want {
+		t.Errorf("Value() = %q, want %q", got, want)
+	}
+}
