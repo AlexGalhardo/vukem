@@ -233,3 +233,4 @@ Exported identifiers added after the inventory above, each additive under the [s
 | `inertia` | `Live`, `Prop.Live`, `Prop.Throttle`, `Page.LiveProps` | Inertia v3 live props (`liveProps` page metadata) for broadcast-triggered partial reloads |
 | `openapi` | `GoClientWith`, `GoClientOptions` | Go client generation with recorded CLI header flags |
 | `vukem` | `WithOpenAPIHook` | Post-processing hook applied to every OpenAPI document built by `App.OpenAPI` (serve, export, codegen, tests) |
+| `auth` | `RememberStore.Now`, `RememberStore.Issue`, `RememberStore.Redeem`, `RememberStore.RedeemWithVersion`, `RememberStore.Revoke`, `RememberStore.RevokeAll` | Non-HTTP remember-me token issuance, atomic single-use redemption with session-version binding, and single/all revocation |
