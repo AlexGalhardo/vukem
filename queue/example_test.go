@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/AlexGalhardo/vukem/cache"
 	"github.com/AlexGalhardo/vukem/queue"
+	"github.com/AlexGalhardo/vukem/ratelimit"
 )
 
 type SendInvoice struct{ OrderID int64 }
@@ -91,4 +93,24 @@ func ExampleRetryAfter() {
 		fmt.Println(e.Delay, e)
 	}
 	// Output: 30s 429 too many requests
+}
+
+// Middleware wraps every attempt of a kind. A job held back by the lock or
+// by the limiter goes back to the queue without using an attempt.
+func ExampleUse() {
+	locks := cache.New(cache.NewMemory(0), "")
+	limiter := ratelimit.NewMemory(100, time.Minute)
+
+	q := queue.New(queue.Sync{}, slog.New(slog.DiscardHandler))
+	_ = q.Register(queue.Handle(func(_ context.Context, j SendInvoice) error {
+		fmt.Println("sending", j.OrderID)
+
+		return nil
+	}, queue.Use(
+		queue.WithoutOverlapping(locks, func(j SendInvoice) string { return fmt.Sprint(j.OrderID) }, 0),
+		queue.Throttle(limiter, "billing-api"),
+	)))
+
+	_ = q.Dispatch(context.Background(), SendInvoice{OrderID: 1})
+	// Output: sending 1
 }

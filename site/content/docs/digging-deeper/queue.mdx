@@ -234,6 +234,57 @@ if res.StatusCode == http.StatusTooManyRequests {
 
 **Panics.** A panic in a handler is recovered and becomes the attempt's error (`panic: <value>` followed by the stack trace), so it is retried like any other failure and never kills the worker.
 
+## Job middleware
+
+Some rules belong around a handler, not inside it: "call this provider at most 100 times a minute", or "never process two files of one account at once". A middleware wraps every attempt of a kind.
+
+```go title="app/jobs/registry.go"
+queue.Handle(HandleTranscribe(app),
+	queue.Use(
+		queue.WithoutOverlapping(locks,
+			func(j Transcribe) string { return j.AccountID }, 0),
+		queue.Throttle(limiter, "openai"),
+	),
+)
+```
+
+`queue.Use` is a handler option. A function cannot be stored with a job, so on `Dispatch` it is ignored.
+
+- The first middleware is the outermost one. The job timeout covers them all, and a panic in one is recovered.
+- Put the lock before the rate limit, so a job that cannot get the lock does not spend a request.
+
+`queue.Throttle(limiter, key)` asks any `ratelimit.Limiter` before the job runs. Use `ratelimit.NewMemory` for one process and the Redis limiter or `ratelimit.Window` when several workers share the budget.
+
+`queue.WithoutOverlapping(cache, key, wait)` holds a lock in the cache while the job runs. `key` reads the job, so the lock can be per account or per file.
+
+- The lock is released when the handler returns or panics.
+- If the worker dies, the lock expires one minute after the job timeout.
+- The memory cache locks one process only. Several `queue:work` processes need the database or Redis cache.
+
+### A held job keeps its attempts
+
+A job that the limiter or the lock holds back did not run. It goes back to the queue and uses **no attempt**, so `queue.Retries(0)` still runs it later.
+
+This stops after `queue.MaxDeferral` (24 hours from the first hold). From then on each hold uses an attempt, so a broken limiter cannot keep a job forever.
+
+On `sync` there is no queue to wait in: `Dispatch` returns `queue.ErrThrottled` or `queue.ErrOverlapping`.
+
+### Your own middleware
+
+```go title="app/jobs/middleware.go"
+func LogDuration(ctx context.Context, next func(context.Context) error) error {
+	start := time.Now()
+	err := next(ctx)
+
+	m, _ := queue.MessageFrom(ctx)
+	slog.InfoContext(ctx, "job ran", "job", m.Kind, "took", time.Since(start))
+
+	return err
+}
+```
+
+A middleware that returns without calling `next` skips the handler. Returning `nil` then removes the job as done, and returning an error fails the attempt.
+
 ## Jobs and transactions
 
 A job dispatched in the middle of a transaction can run **before** the transaction commits (the worker does not see the order yet), or **after a rollback** (it invoices an order that does not exist). `DispatchTx` fixes both:

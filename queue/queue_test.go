@@ -15,6 +15,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/AlexGalhardo/vukem/queue"
+	"github.com/AlexGalhardo/vukem/queue/queuetest"
 )
 
 type sendInvoice struct {
@@ -569,4 +570,11 @@ func TestTimeoutIgnoresNonPositive(t *testing.T) {
 			t.Errorf("Timeout(%v): handler ran with an expired context", d)
 		}
 	}
+}
+
+func TestMemoryConformance(t *testing.T) {
+	t.Parallel()
+
+	d := queue.NewMemory()
+	queuetest.Run(t, d, queuetest.Options{Pending: func(context.Context) (int, error) { return d.Stored(), nil }})
 }
