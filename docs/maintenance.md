@@ -98,6 +98,8 @@ To update it from an application release:
 5. Run `go build -o "$TEMP/vukem" ./cmd/vukem` and compare the size with the previous build: the CLI may grow by at most 3 MiB for this scaffold.
 6. Commit as `feat(cli): update the finance scaffold to vX.Y.Z`, and refresh the [documentation pages](../site/content/docs/getting-started/finance-saas-edition.mdx) if the app changed what they describe.
 
+The embedded archive currently differs from the `v0.8.0` release asset in two files, patched in this repository because `TestAPICards` started to fail once the statement of its fixed purchase date closed: `tests/api_domains_test.go.tmpl` pins the clock with `clockApp(t, "2026-11-20")`, and `tests/api_transactions_test.go.tmpl` gains `apiFixtureFor(t, app)`. The application needs the same change in `tests/api_domains_test.go` and `tests/api_transactions_test.go`: update to a release that has it, or the script brings the failure back.
+
 ## Security review routine
 
 1. A change in `auth`, `session`, `csrf`, `crypt`, `signed`, `storage`, `upload`, `router`, `orm` or `middleware` updates its row in [security.md](security.md) and its `TestSecurity_*` test in the same PR.
