@@ -120,7 +120,7 @@ Spec: <https://www.conventionalcommits.org/en/v1.0.0/>. Enforced by the in-repo 
 - BETA: `v0.N.0` per group, then `v1.0.0` directly once the 1.0 exit criteria hold (no release candidates, see brainstorming Q14).
 - Driver modules are tagged with their path prefix: `drivers/postgres/v0.3.0`.
 - **Never move or delete a pushed tag** (the Go proxy caches forever). Bad release → new patch with `retract` in `go.mod`.
-- Release order for multi-module changes: core → update drivers' `go.mod` → tag drivers.
+- Release order for multi-module changes: core → update drivers' `go.mod` → tag drivers. When one pull request changes the core and a nested module that uses the new API, that module requires a pseudo-version of a pushed commit of the branch (`GOWORK=off go get github.com/AlexGalhardo/vukem@<commit>`), so `task mod:check` passes before the release; the "require vukem" step after the tag replaces it. Tag the module only after that step.
 - Published `go.mod` files never contain `replace` (breaks `go install`).
 
 ## Changelog
