@@ -39,7 +39,7 @@ type jsPM struct {
 // matches bunImage so the image and the developer's machine agree.
 const (
 	npmVersion  = "12.2.3"
-	bunVersion  = "1.4.5"
+	bunVersion  = "1.5.0"
 	pnpmVersion = "12.23.0"
 	yarnVersion = "1.22.22"
 )

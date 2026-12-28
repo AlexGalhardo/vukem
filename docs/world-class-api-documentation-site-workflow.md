@@ -77,7 +77,7 @@ Reference pages (CLI, configuration lists) replace 3–5 with complete tables, o
 
 ## Components
 
-Every component below is registered in `site/components/mdx/index.tsx`; `npm run check:mdx` fails on any other capitalised tag.
+Every component below is registered in `site/components/mdx/index.tsx`; `bun run check:mdx` fails on any other capitalised tag.
 
 | Component | Props | Use it for |
 | --- | --- | --- |
@@ -119,7 +119,7 @@ Keep callouts rare: at most three per page, one sentence or two each.
 
 1. Change the code and its design doc under `docs/` in the same branch.
 2. Update every site page that mentions the feature (search `site/content` for its names) — options, defaults, examples, upgrade notes.
-3. Validate: `npm run check:mdx -- <files>` (seconds; compiles the MDX with the site's plugins, rejects unregistered components, `/docs/...` links without a page and bare `{placeholders}`, warns on code lines over 100 characters), then `npm run lint` and `npm run build` in `site/`.
+3. Validate: `bun run check:mdx -- <files>` (seconds; compiles the MDX with the site's plugins, rejects unregistered components, `/docs/...` links without a page and bare `{placeholders}`, warns on code lines over 100 characters), then `npm run lint` and `npm run build` in `site/`.
 4. Look at the changed pages in a browser in light and dark mode, desktop and mobile.
 5. The `Site` workflow builds the site on every PR and push; a push to `main` deploys GitHub Pages.
 

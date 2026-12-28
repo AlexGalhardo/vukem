@@ -6,14 +6,16 @@ Next.js used to treat a parent `bun.lock` as the workspace root and then fail on
 
 ## Run
 
+You need Bun 1.5 and Node 24. Bun is the only package manager: `scripts/require-bun.mjs` refuses the others. Node runs Astro and the scripts.
+
 ```sh
 cd site
-npm install
-npm run dev     # http://localhost:3000
-npm run build   # static build of every page; must pass before a release
-npm run lint
-npm run check:mdx   # compile MDX, check components, /docs links and code line length (add -- <files> to narrow)
-npm run last-updated   # refresh content/last-updated.json (needs full git history)
+bun install
+bun run dev     # http://localhost:3000
+bun run build   # static build of every page; must pass before a release
+bun run lint
+bun run check:mdx   # compile MDX, check components, /docs links and code line length (add -- <files> to narrow)
+bun run last-updated   # refresh content/last-updated.json (needs full git history)
 ```
 
 ## Add a page
@@ -40,11 +42,11 @@ Every page shows "Last updated" with the date and time of the last commit that t
 
 - At build time `lib/last-updated.ts` runs `git log` over `content/` once (`lib/git-dates.ts`).
 - The production checkout is shallow (and may not ship `.git` at all). Commits at the shallow boundary are ignored, because git reports them as touching every file, and any page git cannot date falls back to `content/last-updated.json`. `lib/last-updated.ts` reads that file from disk. A copied site that does not have it yet still builds, and the line stays hidden until git or the file has a date. This repository's CI check still requires the file.
-- Refresh the fallback map with `npm run last-updated` (from a clone with full history: `git fetch --unshallow` first if needed) and commit it.
+- Refresh the fallback map with `bun run last-updated` (from a clone with full history: `git fetch --unshallow` first if needed) and commit it.
 
 On `main` the check also accepts a stale date when the newest commit of the page is a squash merge (`(#123)` subject) and the recorded date is not older than the change before it, so a squash-merged PR needs no refresh after merging `origin/main`.
 
-Rule: Any PR that adds, changes or removes a page under `site/content/docs/` (including a frozen copy under `site/content/versions/`) must refresh `site/content/last-updated.json` (`npm run last-updated` in `site/`, from a clone with full history) in the same PR. The "Last updated" date is part of the page contract; never edit it by hand. CI checks every docs page, not only the files the PR touched (`Site / Last updated` on site changes, and `Docs last updated / Last updated` on every pull request and every push to `main`). Locally, `npm run check:last-updated` runs the same check (`npm run test:scripts` tests it). Release checklist: refresh `last-updated.json` before tagging ([maintenance](../docs/maintenance.md#release-routine)).
+Rule: Any PR that adds, changes or removes a page under `site/content/docs/` (including a frozen copy under `site/content/versions/`) must refresh `site/content/last-updated.json` (`bun run last-updated` in `site/`, from a clone with full history) in the same PR. The "Last updated" date is part of the page contract; never edit it by hand. CI checks every docs page, not only the files the PR touched (`Site / Last updated` on site changes, and `Docs last updated / Last updated` on every pull request and every push to `main`). Locally, `bun run check:last-updated` runs the same check (`bun run test:scripts` tests it). Release checklist: refresh `last-updated.json` before tagging ([maintenance](../docs/maintenance.md#release-routine)).
 
 ## A copied shell
 

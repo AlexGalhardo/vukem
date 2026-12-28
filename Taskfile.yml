@@ -177,17 +177,17 @@ tasks:
     desc: Run the documentation site locally
     dir: site
     cmds:
-      - npm run dev
+      - bun run dev
 
   site:build:
     desc: Test, lint, check and build the documentation site
     dir: site
     cmds:
-      - npm ci
-      - npm run test:site
-      - npm run lint
-      - npm run check:mdx
-      - npm run build
+      - bun install --frozen-lockfile
+      - bun run test:site
+      - bun run lint
+      - bun run check:mdx
+      - bun run build
 
   changelog:
     desc: Preview the next changelog section (does not write files)
