@@ -179,7 +179,7 @@ func (q *Queue) DispatchID(ctx context.Context, j Job, opts ...Option) (string, 
 
 // DispatchKindID is [Queue.DispatchKind] that also returns the id of the job.
 func (q *Queue) DispatchKindID(ctx context.Context, kind string, payload any, opts ...Option) (string, error) {
-	m, h, err := q.message(kind, payload, opts)
+	m, h, err := q.message(ctx, kind, payload, opts)
 	if err != nil {
 		return "", err
 	}

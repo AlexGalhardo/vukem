@@ -1,6 +1,6 @@
 # 003: Queue: values that travel from the dispatcher to the job
 
-- **Status:** todo
+- **Status:** done
 - **Track:** Queue
 - **Effort:** M
 - **Depends on:** none
@@ -30,3 +30,11 @@ vukem.WithQueuePropagator(queue.Propagator{Key: "tenant", Extract: tenantFrom, I
 - Old and new workers share one table during a rolling deploy.
 - A `TestSecurity_*` test proves that nothing outside the allowlist is stored, and the docs warn against secrets.
 - Chains (004), batches (006), failed jobs and `queue:retry` keep the values.
+
+## Result
+
+- `vukem.WithQueuePropagator(queue.Propagator{Key, Extract, Inject})`, over `Queue.Propagate`. `Extract` returns a string.
+- A table without the `meta` column: fail closed (`queue.ErrNoMetaColumn`) only for a job that has a value; other jobs are unaffected.
+- A second migration (`queue.MetaMigrationID`) adds the column; `queue.Migrations` now returns two, so `schema/stores` lists one more migration.
+- The database driver now reads rows by column name (`RETURNING *`), so later optional columns need no probing.
+- Old workers in a rolling deploy run these jobs without the values, and a failure in an old worker copies the job to the failed table without them. The Redis driver loses them when an old worker releases the job.

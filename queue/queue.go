@@ -64,6 +64,9 @@ type Message struct {
 	CreatedAt   time.Time       `json:"created_at"`
 	// LastError is set when the job failed.
 	LastError string `json:"last_error,omitempty"`
+	// Meta holds the values the propagators carry from the dispatching
+	// context (see [Propagator]).
+	Meta map[string]string `json:"meta,omitempty"`
 }
 
 // Driver stores messages and hands them to workers.
@@ -254,9 +257,10 @@ type Queue struct {
 	log    *slog.Logger
 	now    func() time.Time
 
-	mu       sync.RWMutex
-	handlers map[string]handler
-	obs      Observer
+	mu          sync.RWMutex
+	handlers    map[string]handler
+	obs         Observer
+	propagators []Propagator
 
 	runMu   sync.Mutex
 	running map[string]*runningJob
@@ -352,7 +356,7 @@ func (q *Queue) Dispatch(ctx context.Context, j Job, opts ...Option) error {
 
 // DispatchKind enqueues payload (encoded as JSON) for the handler of kind.
 func (q *Queue) DispatchKind(ctx context.Context, kind string, payload any, opts ...Option) error {
-	m, h, err := q.message(kind, payload, opts)
+	m, h, err := q.message(ctx, kind, payload, opts)
 	if err != nil {
 		return err
 	}
@@ -447,7 +451,7 @@ func (q *Queue) DispatchTx(ctx context.Context, ex database.Executor, j Job, opt
 func (q *Queue) DispatchKindTx(ctx context.Context, ex database.Executor, kind string, payload any,
 	opts ...Option,
 ) error {
-	m, h, err := q.message(kind, payload, opts)
+	m, h, err := q.message(ctx, kind, payload, opts)
 	if err != nil {
 		return err
 	}
@@ -487,13 +491,28 @@ func (q *Queue) DispatchKindTx(ctx context.Context, ex database.Executor, kind s
 }
 
 // Message builds the stored message for j (drivers with their own
-// transactional push use it).
+// transactional push use it). It takes no context, so it carries no
+// propagated values.
 func (q *Queue) Message(j Job, opts ...Option) (*Message, error) {
-	m, _, err := q.message(j.Kind(), j, opts)
+	m, _, err := q.build(j.Kind(), j, opts)
 	return m, err
 }
 
-func (q *Queue) message(kind string, j any, opts []Option) (*Message, handler, error) {
+// message is build plus the values of ctx that travel with the job.
+func (q *Queue) message(ctx context.Context, kind string, j any, opts []Option) (*Message, handler, error) {
+	m, h, err := q.build(kind, j, opts)
+	if err != nil {
+		return nil, handler{}, err
+	}
+
+	if m.Meta, err = q.extractMeta(ctx); err != nil {
+		return nil, handler{}, err
+	}
+
+	return m, h, nil
+}
+
+func (q *Queue) build(kind string, j any, opts []Option) (*Message, handler, error) {
 	q.mu.RLock()
 	h, ok := q.handlers[kind]
 	q.mu.RUnlock()
@@ -698,11 +717,12 @@ func (q *Queue) attempt(ctx context.Context, h handler, m *Message, a Attempt, s
 		}
 	}()
 
+	// After the recover: Inject is app code.
 	err = wrap(h.opts.middleware, func(ctx context.Context) error {
 		state.ran = true
 
 		return h.run(ctx, m.Payload)
-	})(runCtx)
+	})(q.injectMeta(runCtx, m.Meta))
 	if err != nil && errors.Is(context.Cause(jobCtx), ErrCancelled) {
 		// Cancel is a verdict: retrying a job someone stopped would undo it.
 		err = fmt.Errorf("%w: %w: %w", ErrCancelled, ErrPermanent, err)

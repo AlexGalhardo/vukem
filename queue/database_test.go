@@ -593,7 +593,7 @@ func TestDatabasePostgresStatements(t *testing.T) {
 
 	for _, w := range []string{
 		`UPDATE "jobs" SET reserved_at = $1`, `WHERE queue = $2 AND available_at <= $3`,
-		`reserved_at + timeout_ms + $4 <= $5`, `LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id,`,
+		`reserved_at + timeout_ms + $4 <= $5`, `LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`,
 	} {
 		if !strings.Contains(got[0], w) {
 			t.Errorf("statement %q does not contain %q", got[0], w)

@@ -285,6 +285,36 @@ func LogDuration(ctx context.Context, next func(context.Context) error) error {
 
 A middleware that returns without calling `next` skips the handler. Returning `nil` then removes the job as done, and returning an error fails the attempt.
 
+## Carrying the tenant and the request id
+
+A job runs later, in a worker that knows nothing about the request that dispatched it. A **propagator** carries one value across: read from the context at dispatch, put back into the context of the job.
+
+```go title="bootstrap/app.go"
+vukem.WithQueuePropagator(queue.Propagator{
+	Key: "tenant",
+	Extract: func(ctx context.Context) (string, bool) {
+		id, ok := tenancy.From(ctx)
+		return string(id), ok
+	},
+	Inject: func(ctx context.Context, v string) context.Context {
+		return tenancy.With(ctx, tenancy.ID(v))
+	},
+})
+```
+
+Nothing travels unless you register it. The values are kept through retries, in the failed jobs and by `queue:retry`, and a job dispatched by that job carries them on. One job holds at most `queue.MaxMetaBytes` (8 KiB) of them.
+
+<Callout type="warning" title="Never propagate a secret">
+The values are stored in clear in the jobs tables. Carry the id of a user, never a token, a password or a session id.
+</Callout>
+
+The database driver stores them in the `meta` column of the jobs tables:
+
+- Boot adds the column, and so does `vukem migrate` when you register `queue.Migrations`.
+- A table without the column keeps running jobs that carry nothing.
+- A dispatch with a value fails with `queue.ErrNoMetaColumn`, so a job that needs a tenant is never queued without it.
+- While old and new releases run together, an old worker runs a job without its values.
+
 ## Jobs and transactions
 
 A job dispatched in the middle of a transaction can run **before** the transaction commits (the worker does not see the order yet), or **after a rollback** (it invoices an order that does not exist). `DispatchTx` fixes both:
