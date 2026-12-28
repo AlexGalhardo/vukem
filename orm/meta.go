@@ -263,12 +263,13 @@ func (m *meta) applyTag(rt reflect.Type, f reflect.StructField, col string) (rea
 
 // countable reports a relation WithCount can count.
 func (r relation) countable() bool {
-	return r.kind == relHasMany || r.kind == relManyToMany || r.kind == relHasManyThrough
+	return r.kind == relHasMany || r.kind == relManyToMany ||
+		r.kind == relHasManyThrough || r.kind == relMorphMany
 }
 
 // checkRelations panics on a belongs-to without its foreign key column, on a
-// through relation without its keys and on a count field that does not name a
-// relation WithCount supports.
+// through or morph relation without its keys and on a count field that does
+// not name a relation WithCount supports.
 func (m *meta) checkRelations(rt reflect.Type) {
 	for _, r := range m.relations {
 		if _, ok := m.byColumn[r.fk]; r.kind == relBelongsTo && !ok {
@@ -278,12 +279,16 @@ func (m *meta) checkRelations(rt reflect.Type) {
 		if r.isThrough() {
 			checkThrough(rt, r)
 		}
+
+		if r.isMorph() {
+			checkMorph(rt, r)
+		}
 	}
 
 	for name := range m.counts {
 		if r, ok := m.relations[name]; !ok || !r.countable() {
 			panic(fmt.Sprintf(
-				"orm: %s has a count field for %q, which is not a HasMany, ManyToMany or HasManyThrough relation",
+				"orm: %s has a count field for %q, which is not a HasMany, ManyToMany, HasManyThrough or MorphMany relation",
 				rt, name))
 		}
 	}

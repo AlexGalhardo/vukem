@@ -65,6 +65,9 @@ func whereHas[T, R any](q Query[T], name string, fn func(Query[R]) Query[R], not
 		sub = sub.addCond(false, sub.quote(rm.table+"."+rm.pk)+" = "+sub.quote(base+"."+rel.fk))
 	case relHasOne, relHasMany:
 		sub = sub.addCond(false, sub.quote(rm.table+"."+rel.fk)+" = "+sub.quote(base+"."+q.m.pk))
+	case relMorphOne, relMorphMany:
+		sub = sub.addCond(false, sub.quote(rm.table+"."+rel.fk)+" = "+sub.quote(base+"."+q.m.pk))
+		sub = sub.addCond(false, sub.quote(rm.table+"."+rel.morphType)+" = ?", rel.morphName)
 	case relHasOneThrough, relHasManyThrough:
 		// A derived table, so the model in between may be the table of
 		// either side.

@@ -144,6 +144,7 @@ func Run(t *testing.T, db *database.DB) {
 	run("JSON", testJSON)
 	run("LimitPer", testLimitPer)
 	run("Through", testThrough)
+	run("Morph", testMorph)
 }
 
 func clean(ctx context.Context, t *testing.T, db *database.DB) {
@@ -154,7 +155,7 @@ func clean(ctx context.Context, t *testing.T, db *database.DB) {
 		t.Fatalf("drop view dbt_view_names: %v", err)
 	}
 
-	for _, table := range []string{"dbt_book_tag", "dbt_tags", "dbt_books", "dbt_authors", "dbt_tmp", "dbt_renamed", "dbt_jobs", "dbt_failed_jobs", "dbt_old_jobs", "dbt_old_failed_jobs", "dbt_numbers", "dbt_desc", "dbt_events", "dbt_chunks", "dbt_conflict", "dbt_upserts", "dbt_trash_upserts", "dbt_versioned", "dbt_inspect_members", "dbt_inspect", "dbt_inspect_owners", "dbt_view_base", "dbt_qbook_tag", "dbt_qreviews", "dbt_qtags", "dbt_qbooks", "dbt_qauthors", "dbt_documents", "dbt_entries", "dbt_members", "dbt_regions"} {
+	for _, table := range []string{"dbt_book_tag", "dbt_tags", "dbt_books", "dbt_authors", "dbt_tmp", "dbt_renamed", "dbt_jobs", "dbt_failed_jobs", "dbt_old_jobs", "dbt_old_failed_jobs", "dbt_numbers", "dbt_desc", "dbt_events", "dbt_chunks", "dbt_conflict", "dbt_upserts", "dbt_trash_upserts", "dbt_versioned", "dbt_inspect_members", "dbt_inspect", "dbt_inspect_owners", "dbt_view_base", "dbt_qbook_tag", "dbt_qreviews", "dbt_qtags", "dbt_qbooks", "dbt_qauthors", "dbt_documents", "dbt_entries", "dbt_members", "dbt_regions", "dbt_morph_notes", "dbt_morph_covers", "dbt_morph_posts", "dbt_morph_clips"} {
 		if err := s.DropIfExists(table); err != nil {
 			t.Fatalf("drop %s: %v", table, err)
 		}
