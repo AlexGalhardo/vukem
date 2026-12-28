@@ -27,3 +27,15 @@ An app cannot send its reads to a replica; `database.Manager` is only a registry
 - Without the setting, behaviour and benchmarks do not change.
 - Tests with two SQLite files that hold different rows prove where each call goes.
 - PostgreSQL and MySQL replicas run in the integration suite, or the report says that they did not.
+
+## Detailed design (2026-12-28, nothing written yet)
+
+1. `database.WithReadReplicas(urls...)`, same dialect; refuse a driver with `Open`/`Close`. In `DatabaseConfig`, `DB_READ_URLS` is a comma-separated string: a slice makes the struct not comparable and breaks apidiff.
+2. Only a statement that starts with `SELECT` goes to a replica, and never one with a lock, `RETURNING`, `nextval`, `_LOCK(`, `INTO` or a `;` in the middle. A failed query plus a failed ping takes the replica out for about 10 seconds; with none left, the primary serves and that is logged.
+3. `WithPrimary(ctx)` and `WithStickyReads(ctx)`. The mark is set by `Exec`, by `QueryRowWrite`/`QueryWrite` that are not a `SELECT`, and by a transaction that is not read-only.
+4. `(*DB).Primary()`, a view without replicas, applied in the constructors of cache, session, queue, flags, notify, webhook, the migrator, `schema.New`/`Inspect*`, the auth stores and oauth. A write of the framework then does not pin the request to the primary. The observers must still come from the original DB.
+5. `contrib/workflow` and `drivers/*`: use `QueryRowWriteContext`/`QueryWriteContext`, which exist in the core they require.
+6. ORM: `WithPrimary` in `pivotIDs` (`pivot.go`), the existence check of `write.go`, `reseal.go` and the Unique and Exists rules of `rules.go`.
+7. Middleware in `App.Handler()` only with `DB_READ_URLS`; `db:seed` uses `WithPrimary`. Do not mark the context of the commands, or `queue:work` stays on the primary.
+8. Worker: `database.WithStickyReads(ctx)` in `queue.attempt`, one mark for each job.
+9. Tests: two SQLite files with different rows; close the pool of the replica to simulate a failure.
