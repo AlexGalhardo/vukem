@@ -166,6 +166,13 @@ func (q Query[T]) joinRelation(kind, name string) Query[T] {
 		return q.fail(fmt.Errorf("orm: %s has no relation %q", q.m.typ.Name(), name))
 	}
 
+	if rel.isMorph() {
+		return q.fail(fmt.Errorf(
+			"orm: JoinRelation is not supported for polymorphic relation %q on %s; use With or WhereHas",
+			name, q.m.typ.Name(),
+		))
+	}
+
 	jm := metaOfType(rel.related)
 
 	if err := q.canJoin(jm.table); err != nil {

@@ -30,6 +30,8 @@ const (
 	relManyToMany
 	relHasOneThrough
 	relHasManyThrough
+	relMorphOne
+	relMorphMany
 )
 
 // relationField is implemented by the relation field types; meta uses it
@@ -224,6 +226,8 @@ type relation struct {
 	pivot     string       // m2m: pivot table
 	through   reflect.Type // through relations: the model in between
 	throughFK string       // through relations: column on related
+	morphType string       // morph relations: type discriminator column on related
+	morphName string       // morph relations: parent's Morpher.MorphName()
 }
 
 var relationIface = reflect.TypeFor[relationField]()
@@ -249,17 +253,23 @@ func buildRelation(rt reflect.Type, f reflect.StructField) relation {
 		r.pivot, r.fk, r.rk = strings.Join(names, "_"), owner+"_id", other+"_id"
 	case relHasOneThrough, relHasManyThrough:
 		r.throughKeys(rt, f.Type)
+	case relMorphOne, relMorphMany:
+		r.morphName, _ = morphNameOf(rt)
 	}
 
 	for opt := range strings.SplitSeq(f.Tag.Get("orm"), ",") {
 		k, v, _ := strings.Cut(strings.TrimSpace(opt), ":")
-		if k == "through_fk" != r.isThrough() && (k == "through_fk" || k == "rk" || k == "pivot") {
+		if k == "through_fk" && !r.isThrough() ||
+			k == "type" && !r.isMorph() ||
+			(k == "rk" || k == "pivot") && r.kind != relManyToMany {
 			panic(fmt.Sprintf("orm: %s.%s: the orm tag option %q does not apply to this relation", rt, f.Name, k))
 		}
 
 		switch k {
 		case "through_fk":
 			r.throughFK = v
+		case "type":
+			r.morphType = v
 		case "fk":
 			r.fk = v
 		case "rk":
@@ -272,7 +282,7 @@ func buildRelation(rt reflect.Type, f reflect.StructField) relation {
 		}
 	}
 
-	for _, ident := range []string{r.fk, r.rk, r.pivot, r.throughFK} {
+	for _, ident := range []string{r.fk, r.rk, r.pivot, r.throughFK, r.morphType} {
 		if ident != "" && !identRe.MatchString(ident) {
 			panic(fmt.Sprintf("orm: %s.%s has invalid relation identifier %q", rt, f.Name, ident))
 		}
@@ -395,9 +405,10 @@ func (q Query[T]) WithWhere[R any](relation string, fn func(Query[R]) Query[R]) 
 	return q
 }
 
-// WithCount loads the number of related rows of HasMany, ManyToMany and
-// HasManyThrough relations into the int64 field tagged orm:"count:<Relation>": one query
-// per relation, counting by parent key in batches.
+// WithCount loads the number of related rows of HasMany, ManyToMany,
+// HasManyThrough and MorphMany relations into the int64 field tagged
+// orm:"count:<Relation>": one query per relation, counting by parent key in
+// batches.
 func (q Query[T]) WithCount(relations ...string) Query[T] {
 	for _, name := range relations {
 		rel, ok := q.m.relations[name]
@@ -406,7 +417,8 @@ func (q Query[T]) WithCount(relations ...string) Query[T] {
 		}
 
 		if !rel.countable() {
-			return q.fail(fmt.Errorf("orm: WithCount supports HasMany, ManyToMany and HasManyThrough, not %q of %s",
+			return q.fail(fmt.Errorf(
+				"orm: WithCount supports HasMany, ManyToMany, HasManyThrough and MorphMany, not %q of %s",
 				name, q.m.typ.Name()))
 		}
 
@@ -526,6 +538,8 @@ func loadLevel(ctx context.Context, ex database.Executor, m *meta, elems []refle
 			err = loadLinked(ctx, ex, elems, rel, rm, m.byColumn[m.pk], n.spec, func(keys int) eagerSource {
 				return throughSource(ex.Dialect(), rm, tm, rel, keys)
 			})
+		case relMorphOne, relMorphMany:
+			err = loadMorph(ctx, ex, elems, rel, rm, m.byColumn[m.pk], n.spec)
 		}
 
 		if err != nil {
@@ -581,11 +595,14 @@ func loadCounts(ctx context.Context, ex database.Executor, m *meta, elems []refl
 		counts := map[any]int64{}
 
 		for chunk := range slices.Chunk(keys, eagerChunk) {
+			q, extra := relationCountSQL(d, rel, rm, len(chunk))
+			args := slices.Concat(chunk, extra)
+
 			err := eachRow(
 				ctx,
 				ex,
-				rebind(relationCountSQL(d, rel, rm, len(chunk)), d),
-				chunk,
+				rebind(q, d),
+				args,
 				func(rows *sql.Rows) error {
 					var (
 						k any
@@ -623,14 +640,24 @@ func loadCounts(ctx context.Context, ex database.Executor, m *meta, elems []refl
 
 // relationCountSQL counts the related rows of a countable relation by parent
 // key; soft-deleted related rows are not counted.
-func relationCountSQL(d database.Dialect, rel relation, rm *meta, n int) string {
+func relationCountSQL(d database.Dialect, rel relation, rm *meta, n int) (string, []any) {
+	if rel.kind == relMorphMany {
+		q := "SELECT " + d.Quote(rel.fk) + ", COUNT(*) FROM " + d.Quote(rm.table) +
+			" WHERE " + d.Quote(rel.fk) + " IN (" + marks(n) + ") AND " + d.Quote(rel.morphType) + " = ?"
+		if rm.soft {
+			q += " AND " + d.Quote("deleted_at") + " IS NULL"
+		}
+
+		return q + " GROUP BY " + d.Quote(rel.fk), []any{rel.morphName}
+	}
+
 	if rel.kind == relHasManyThrough {
 		q := "SELECT " + parentColumn + ", COUNT(*) FROM " + throughSource(d, rm, metaOfType(rel.through), rel, n).from
 		if rm.soft {
 			q += " WHERE " + d.Quote("deleted_at") + " IS NULL"
 		}
 
-		return q + " GROUP BY " + parentColumn
+		return q + " GROUP BY " + parentColumn, nil
 	}
 
 	if rel.kind == relManyToMany {
@@ -641,7 +668,7 @@ func relationCountSQL(d database.Dialect, rel relation, rm *meta, n int) string 
 			q += " AND " + d.Quote(rm.table+".deleted_at") + " IS NULL"
 		}
 
-		return q + " GROUP BY " + d.Quote(rel.pivot+"."+rel.fk)
+		return q + " GROUP BY " + d.Quote(rel.pivot+"."+rel.fk), nil
 	}
 
 	q := "SELECT " + d.Quote(rel.fk) + ", COUNT(*) FROM " + d.Quote(rm.table) +
@@ -650,7 +677,7 @@ func relationCountSQL(d database.Dialect, rel relation, rm *meta, n int) string 
 		q += " AND " + d.Quote("deleted_at") + " IS NULL"
 	}
 
-	return q + " GROUP BY " + d.Quote(rel.fk)
+	return q + " GROUP BY " + d.Quote(rel.fk), nil
 }
 
 // loadKeyed loads related rows whose column relCol matches the value of

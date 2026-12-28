@@ -27,6 +27,7 @@ The slow way has a name: the <Term tip="One query for the list plus one more que
 | `orm.HasOne[T]` | "one `T` points to this row" | `T`'s table | a user has one profile (`profiles.user_id`) |
 | `orm.HasMany[T]` | "many `T` point to this row" | `T`'s table | a post has many comments (`comments.post_id`) |
 | `orm.ManyToMany[T]` | "linked through a pivot table" | a pivot table | posts and tags (`post_tag.post_id`, `post_tag.tag_id`) |
+| `orm.MorphOne[T]` / `orm.MorphMany[T]` | "many parents share one child table" | `T`'s table (`type` + `fk`, no SQL FK) | posts and videos sharing `comments` (`commentable_type`, `commentable_id`) |
 
 Each type is a [generic](https://go.dev/doc/tutorial/generics) struct: the type parameter `T` is the related model.
 
@@ -291,7 +292,7 @@ posts, err := orm.QueryOf[models.Post](db).
 The database ranks the rows of each post with `ROW_NUMBER()` in one statement, after your filters and the soft delete.
 
 - `OrderBy` is required: without an order there is no "last three". Ties are broken by the primary key.
-- It works for `HasMany`, `ManyToMany` and `HasManyThrough`. A many-to-many relation then takes one statement instead of two.
+- It works for `HasMany`, `ManyToMany`, `HasManyThrough` and `MorphMany`. A many-to-many relation then takes one statement instead of two.
 - Outside `WithWhere` it is an error.
 
 ## Reading relations
@@ -389,6 +390,59 @@ err := db.Tx(ctx, func(tx *database.Tx) error {
 	return orm.Sync(ctx, tx, &post, "Tags", ids...)
 })
 ```
+
+## Polymorphic relations
+
+When several parent models (for example `Post` and `Video`) share one child table (`comments` or `images`), declare `orm.MorphMany[T]` or `orm.MorphOne[T]` on each parent with explicit `type:` and `fk:` column names, and implement `orm.Morpher` (`MorphName() string`) so rows store a stable name rather than the Go type name:
+
+```go title="app/models/comment.go" nocompile
+type Comment struct {
+	orm.Model
+
+	CommentableType string `json:"commentable_type"`
+	CommentableID   int64  `json:"commentable_id"`
+	Body            string `json:"body"`
+}
+
+type Post struct {
+	orm.Model
+
+	Title        string
+	Comments     orm.MorphMany[Comment] `json:"comments,omitzero" orm:"type:commentable_type,fk:commentable_id"`
+	CommentCount int64                  `json:"comment_count" orm:"count:Comments"`
+}
+
+// Stable name stored in commentable_type; renaming the Go struct never breaks rows.
+func (Post) MorphName() string { return "post" }
+```
+
+- `With`, nested `With`, `WithWhere` (including `LimitPer` on `MorphMany`), `WithCount` (on `MorphMany`), `WhereHas` and `WhereDoesntHave` work the same way as for `HasMany`/`HasOne`, always filtering on `commentable_type = <MorphName()>`.
+- `JoinRelation` and `LeftJoinRelation` are refused for polymorphic relations; use `With` or `WhereHas`.
+- To load the parent from a child row, call the typed inverse `orm.MorphParent[Post](ctx, db, comment)` (pass `orm.MorphRelation("...")` if a parent has two morph relations to the same child type, or `orm.MorphColumns("...", "...")` if the parent does not declare a morph field). If `commentable_type` is empty, unknown or belongs to another model, `MorphParent` fails closed with `orm.ErrMorphType` without querying the database.
+
+### What is lost without a foreign key
+
+A `(commentable_type, commentable_id)` pair cannot declare a SQL `REFERENCES` constraint, because `commentable_id` points into more than one table:
+
+- The database cannot enforce referential integrity: a bad id or typo in `commentable_type` is accepted on insert.
+- `ON DELETE CASCADE` and `ON DELETE RESTRICT` do not exist: hard-deleting a parent leaves orphaned rows in `comments` unless your code deletes them in the same transaction.
+- Always index `(commentable_type, commentable_id)` so eager loads and `WhereHas` stay fast.
+
+### Alternative: nullable foreign keys
+
+When only a few parent tables can own the child (2–4 models), prefer separate nullable foreign key columns with real constraints:
+
+```sql
+CREATE TABLE comments (
+  id BIGSERIAL PRIMARY KEY,
+  post_id BIGINT NULL REFERENCES posts(id) ON DELETE CASCADE,
+  video_id BIGINT NULL REFERENCES videos(id) ON DELETE CASCADE,
+  body TEXT NOT NULL,
+  CHECK ((post_id IS NOT NULL) <> (video_id IS NOT NULL))
+);
+```
+
+With nullable foreign keys you keep database-enforced integrity, cascading deletes, and ordinary `HasMany` / `BelongsTo` relations.
 
 ## Security
 

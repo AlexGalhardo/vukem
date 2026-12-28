@@ -20,6 +20,10 @@ type eagerSource struct {
 	from  string       // FROM clause; "?" for the parents' keys
 	in    string       // condition on the keys, when from does not hold them
 	on    string       // the parent's key, as the statement names it
+	// extraCond is an optional fixed predicate appended to WHERE (for example
+	// the morph type check), with extraArgs bound right after the parent keys.
+	extraCond string
+	extraArgs []any
 	// Exactly one of the two says how to read the parent's key from a row:
 	// from a field of the related model, or from the vukem_parent column of
 	// a link table, scanned into the Go type of the parent's key.
@@ -84,6 +88,10 @@ func eagerSQL(d database.Dialect, rm *meta, src eagerSource, spec *withSpec) (st
 		conds = append(conds, src.in)
 	}
 
+	if src.extraCond != "" {
+		conds = append(conds, src.extraCond)
+	}
+
 	filter, args := spec.filter(d, rm)
 
 	conds = append(conds, filter...)
@@ -132,7 +140,7 @@ func selectEager(
 	for chunk := range slices.Chunk(keys, eagerChunk) {
 		src := source(len(chunk))
 		q, extra := eagerSQL(d, rm, src, spec)
-		args := append(slices.Clone(chunk), extra...)
+		args := slices.Concat(chunk, src.extraArgs, extra)
 
 		var (
 			scan   func(*sql.Rows, reflect.Value) error
@@ -245,9 +253,9 @@ func loadLinked(
 //	})
 //
 // It needs OrderBy, and ties are broken by the primary key. It works only on
-// the query WithWhere passes to its function, for HasMany, ManyToMany and
-// HasManyThrough relations; anywhere else it is an error. The database needs
-// window functions (database.Capabilities.WindowFunctions).
+// the query WithWhere passes to its function, for HasMany, ManyToMany,
+// HasManyThrough and MorphMany relations; anywhere else it is an error. The
+// database needs window functions (database.Capabilities.WindowFunctions).
 func (q Query[T]) LimitPer(n int) Query[T] {
 	if !q.eager {
 		return q.fail(errors.New("orm: LimitPer works only inside WithWhere; use Limit for a whole query"))

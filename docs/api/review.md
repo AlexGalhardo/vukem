@@ -65,7 +65,7 @@ Exported identifiers at review time (functions, types, constants, variables and 
 | `mail` | 38 | `Mailable`, `Attachable`, `Mailer`, transports (SMTP, Resend, log, array), preview |
 | `middleware` | 25 | Standard `func(http.Handler) http.Handler` middleware and their configs |
 | `openapi` | 23 | OpenAPI 3.1 document generation, response validation, TypeScript/Zod and Go clients |
-| `orm` | 110 | Generic `Query[T]`, writes, relations, hooks, soft deletes, JSON/encrypted columns, rules |
+| `orm` | 118 | Generic `Query[T]`, writes, relations (incl. through and polymorphic `MorphOne`/`MorphMany`/`MorphParent`), hooks, soft deletes, JSON/encrypted columns, rules |
 | `queue` | 75 | `Queue`, drivers (sync, memory, database), job options, worker, failed jobs, fake |
 | `queue/queuetest` | 2 | Driver conformance suite |
 | `ratelimit` | 9 | `Limiter`, memory store, key functions, middleware |

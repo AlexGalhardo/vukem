@@ -1,6 +1,6 @@
 # 022: ORM: polymorphic relations
 
-- **Status:** todo
+- **Status:** done
 - **Track:** Data
 - **Effort:** L
 - **Depends on:** 020
@@ -36,3 +36,7 @@ Write the decision in `docs/brainstorming.md` before the code. If the inverse ne
 - The stable name comes from `MorphName() string` on the parent, never from the Go type name.
 - The inverse is typed only, `orm.MorphParent[P]`, and fails when the type of the row does not match. No registry and no interface.
 - Refuse `JoinRelation`. Update the prefixes in `openapi/schema.go`. Record the decision in `docs/brainstorming.md` before the code.
+
+## Result
+
+Recorded the design decision in `docs/brainstorming.md` and implemented `orm.MorphMany[T]`, `orm.MorphOne[T]`, `orm.Morpher` (`MorphName() string`), and typed inverse `orm.MorphParent[P]` (with `orm.MorphRelation`, `orm.MorphColumns`, and fail-closed `orm.ErrMorphType`) on the shared eager loader in `orm/eager.go`. Supports `With`, nested `With`, `WithWhere` (including `LimitPer` on `MorphMany`), `WithCount` (on `MorphMany`), `WhereHas`, and `WhereDoesntHave`; refuses `JoinRelation`/`LeftJoinRelation`; unwraps `MorphOne`/`MorphMany` in `openapi/schema.go`; and adds multi-dialect conformance tests in `database/dbtest/morph.go`. Documented the missing-FK trade-offs and nullable-FK alternative in `docs/database.md` and `site/content/docs/database/relations.mdx`.

@@ -550,6 +550,7 @@ _, err = plain.User.Get()          // orm.ErrNotLoaded: relations are never lazy
 | `HasOne[T]` / `HasMany[T]` | column `<model>_id` on `T` → this primary key | `fk:owner_id` |
 | `ManyToMany[T]` | pivot `<a>_<b>` (singular snake names, sorted), columns `<model>_id`, `<t>_id` | `pivot:taggings,fk:post_id,rk:tag_id` |
 | `HasOneThrough[T, Through]` / `HasManyThrough[T, Through]` | column `<model>_id` on `Through`, column `<through>_id` on `T` | `fk:country_id,through_fk:user_id` |
+| `MorphOne[T]` / `MorphMany[T]` | none: explicit `type:` and `fk:` columns on `T`, parent implements `orm.Morpher` (`MorphName() string`) | `type:commentable_type,fk:commentable_id` |
 
 - `With` works for `Get`, `First`, `Find`, `Paginate` and `CursorPaginate` (not `Each`): one query per relation batched with `IN` (chunks of 500), two for many-to-many. N rows with two relations cost 3 queries, which the conformance suite asserts on SQLite and Postgres.
 - Soft-deleted related rows are not loaded. Unknown relation names are query errors.
@@ -560,7 +561,37 @@ _, err = plain.User.Get()          // orm.ErrNotLoaded: relations are never lazy
 - Nested eager loading: `With("Comments.User")` loads `Comments`, then `User` of every loaded comment (3 queries for N posts); `With("Comments", "Comments.User")` does not load `Comments` twice. Each level loads all its rows unless `LimitPer` cuts them.
 - `WithWhere[R](relation, fn)` narrows a relation's rows with the `Where` conditions, `OrderBy` and `LimitPer` of the query `fn` builds (`Limit`, `Offset`, joins, locks and projections are errors).
 - `LimitPer(n)` keeps the first `n` rows of each parent ([below](#a-limit-per-parent)).
-- `WithCount("Comments")` fills the `int64` field tagged `orm:"count:Comments"` (not a column) with one `GROUP BY` query per relation; it supports `HasMany`, `ManyToMany` and `HasManyThrough`.
+- `WithCount("Comments")` fills the `int64` field tagged `orm:"count:Comments"` (not a column) with one `GROUP BY` query per relation; it supports `HasMany`, `ManyToMany`, `HasManyThrough` and `MorphMany`.
+
+### Polymorphic relations
+
+When several parent models (say `Post` and `Video`) share one child table (`comments` or `images`), declare `orm.MorphMany[T]` or `orm.MorphOne[T]` on each parent with explicit `type:` and `fk:` columns, and give each parent a stable `MorphName() string` (`orm.Morpher`):
+
+```go
+type Comment struct {
+	orm.Model
+
+	CommentableType string
+	CommentableID   int64
+	Body            string
+}
+
+type Post struct {
+	orm.Model
+
+	Title        string
+	Comments     orm.MorphMany[Comment] `json:"comments,omitzero" orm:"type:commentable_type,fk:commentable_id"`
+	CommentCount int64                  `json:"comment_count" orm:"count:Comments"`
+}
+
+func (Post) MorphName() string { return "post" }
+```
+
+- **Stable names only:** `MorphName()` is stored in the type column, never the Go struct name, so renaming or moving a Go type never breaks existing rows. An empty `MorphName()` or missing `type:`/`fk:` tag or column panics when the model is first checked.
+- **Supported operations:** `With`, nested `With`, `WithWhere` (including `LimitPer` on `MorphMany`), `WithCount` (on `MorphMany`), `WhereHas` and `WhereDoesntHave`. `JoinRelation` and `LeftJoinRelation` are refused explicitly because a single join cannot enforce a polymorphic foreign key cleanly.
+- **Typed inverse:** `orm.MorphParent[Post](ctx, db, comment)` loads the parent as a concrete type `Post` (reading `type:` and `fk:` from `Post`'s morph relation to `Comment`, or overridden with `orm.MorphRelation("...")` / `orm.MorphColumns("...", "...")`). There is no global registry and no untyped interface return. It fails closed with `orm.ErrMorphType` without hitting the database when the stored type is empty, unknown, or does not match `Post.MorphName()`.
+- **What is lost without a foreign key constraint:** A `(commentable_type, commentable_id)` pair cannot declare a SQL `REFERENCES` foreign key, so the database cannot enforce referential integrity, cannot run `ON DELETE CASCADE` or `ON DELETE RESTRICT`, and cannot stop hard-deleting a parent from leaving orphaned child rows behind. Always index `(commentable_type, commentable_id)` and delete or clean up child rows in the same transaction when hard-deleting a parent.
+- **Alternative with nullable foreign keys:** When the set of parent tables is small and fixed (2–4 models), prefer one nullable foreign key column per parent (`post_id BIGINT NULL REFERENCES posts(id) ON DELETE CASCADE`, `video_id BIGINT NULL REFERENCES videos(id) ON DELETE CASCADE`) plus a `CHECK` constraint that exactly one is non-null. That keeps database-enforced foreign keys, cascading deletes, and ordinary `HasMany`/`BelongsTo` relations.
 
 ### Through another model
 
