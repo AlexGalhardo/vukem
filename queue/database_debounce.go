@@ -17,11 +17,21 @@ func (d *Database) PushDebounced(ctx context.Context, ex database.Executor, m *M
 		ex = d.db
 	}
 
+	clearMeta := false
+	if len(m.Meta) == 0 {
+		var err error
+
+		clearMeta, err = d.hasColumnOn(ctx, ex, "{j}", "meta")
+		if err != nil {
+			return err
+		}
+	}
+
 	ids := slotIDs(m.ID)
 
 	// The waiting job first, wherever it is.
 	for _, id := range ids {
-		found, err := d.replaceWaiting(ctx, ex, id, m, maxWait)
+		found, err := d.replaceWaiting(ctx, ex, id, m, maxWait, clearMeta)
 		if err != nil || found {
 			return err
 		}
@@ -42,7 +52,7 @@ func (d *Database) PushDebounced(ctx context.Context, ex database.Executor, m *M
 		}
 
 		// Taken: another dispatch just stored it, or it is running.
-		found, err := d.replaceWaiting(ctx, ex, id, m, maxWait)
+		found, err := d.replaceWaiting(ctx, ex, id, m, maxWait, clearMeta)
 		if err != nil || found {
 			return err
 		}
@@ -55,7 +65,7 @@ func (d *Database) PushDebounced(ctx context.Context, ex database.Executor, m *M
 
 // replaceWaiting puts m in the place of the job id if no worker holds it, and sets m.ID.
 func (d *Database) replaceWaiting(ctx context.Context, ex database.Executor, id string, m *Message,
-	maxWait time.Duration,
+	maxWait time.Duration, clearMeta bool,
 ) (bool, error) {
 	set := `queue = ?, payload = ?, max_retries = ?, timeout_ms = ?, last_error = '', seq = ?`
 	args := []any{m.Queue, string(m.Payload), m.MaxRetries, m.Timeout.Milliseconds(), d.nextSeq()}
@@ -69,6 +79,10 @@ func (d *Database) replaceWaiting(ctx context.Context, ex database.Executor, id 
 		set += `, meta = ?`
 
 		args = append(args, meta)
+	} else if clearMeta {
+		// Clear propagated values left by the replaced dispatch so the newer
+		// payload never runs with a stale identity or context.
+		set += `, meta = NULL`
 	}
 
 	at, limit := ms(m.AvailableAt), maxWait.Milliseconds()

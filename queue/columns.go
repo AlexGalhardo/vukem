@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +52,30 @@ func (d *Database) hasColumn(ctx context.Context, dl database.Dialect, table, co
 	}
 
 	return true, nil
+}
+
+// hasColumnOn reports whether table ({j} or {f}) has column by inspecting the
+// result metadata of an empty query on ex, so it never aborts a PostgreSQL
+// transaction and never blocks on a single-connection SQLite pool.
+func (d *Database) hasColumnOn(ctx context.Context, ex database.Executor, table, column string) (bool, error) {
+	rows, err := ex.QueryContext(ctx, d.q(ex.Dialect(), `SELECT * FROM `+table+` WHERE 1 = 0`))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+
+	cols, err := rows.Columns()
+	if err != nil {
+		return false, err
+	}
+
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+
+	return slices.ContainsFunc(cols, func(name string) bool {
+		return strings.EqualFold(name, column)
+	}), nil
 }
 
 // addColumn adds definition to table when the column is missing. When two processes boot at once and the ALTER
