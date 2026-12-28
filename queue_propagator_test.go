@@ -52,7 +52,9 @@ func TestWithQueuePropagatorCarriesTheTenant(t *testing.T) {
 func TestWithQueuePropagatorRefusesAKeyTwice(t *testing.T) {
 	t.Parallel()
 
-	app := newTestApp(t, WithQueuePropagator(tenantPropagator()), WithQueuePropagator(tenantPropagator()))
+	first := WithQueuePropagator(tenantPropagator())
+	second := WithQueuePropagator(tenantPropagator())
+	app := newTestApp(t, first, second)
 
 	if _, err := app.Queue(); !errors.Is(err, queue.ErrDuplicatePropagator) {
 		t.Errorf("Queue() = %v, want ErrDuplicatePropagator", err)

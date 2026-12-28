@@ -44,12 +44,16 @@ func TestFakeRoutesRecordingAndUnexpected(t *testing.T) {
 	// Matched POST with body recorded and readable by handler.
 	var handlerSaw string
 
-	fake2 := httpclient.NewFake().On("POST", "https://api.example.com/echo", func(r *http.Request) (*http.Response, error) {
-		b, _ := io.ReadAll(r.Body)
-		handlerSaw = string(b)
+	fake2 := httpclient.NewFake().On(
+		"POST",
+		"https://api.example.com/echo",
+		func(r *http.Request) (*http.Response, error) {
+			b, _ := io.ReadAll(r.Body)
+			handlerSaw = string(b)
 
-		return httpclient.FakeResponse(http.StatusAccepted, "echo:"+handlerSaw, nil), nil
-	})
+			return httpclient.FakeResponse(http.StatusAccepted, "echo:"+handlerSaw, nil), nil
+		},
+	)
 
 	postReq, _ := http.NewRequestWithContext(
 		t.Context(),
@@ -76,14 +80,31 @@ func TestFakeRoutesRecordingAndUnexpected(t *testing.T) {
 	}
 
 	// Matched error route.
-	delReq, _ := http.NewRequestWithContext(t.Context(), http.MethodDelete, "https://sub.example.com/items/1", http.NoBody)
-	if _, err := client.Do(delReq); !errors.Is(err, boom) {
+	delReq, _ := http.NewRequestWithContext(
+		t.Context(),
+		http.MethodDelete,
+		"https://sub.example.com/items/1",
+		http.NoBody,
+	)
+
+	resp3, err := client.Do(delReq)
+	if resp3 != nil {
+		_ = resp3.Body.Close()
+	}
+
+	if !errors.Is(err, boom) {
 		t.Fatalf("DELETE = %v, want %v", err, boom)
 	}
 
 	// Unexpected request fails with ErrUnexpectedRequest and is still recorded.
 	unexpReq, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://other.test/nope", http.NoBody)
-	if _, err := client.Do(unexpReq); !errors.Is(err, httpclient.ErrUnexpectedRequest) {
+
+	resp4, err := client.Do(unexpReq)
+	if resp4 != nil {
+		_ = resp4.Body.Close()
+	}
+
+	if !errors.Is(err, httpclient.ErrUnexpectedRequest) {
 		t.Fatalf("unexpected = %v, want ErrUnexpectedRequest", err)
 	}
 
@@ -132,7 +153,13 @@ func TestFakeOnOnceSequence(t *testing.T) {
 	}
 
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.test/job", http.NoBody)
-	if _, err := fake.Client().Do(req); !errors.Is(err, httpclient.ErrUnexpectedRequest) {
+
+	resp, err := fake.Client().Do(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+
+	if !errors.Is(err, httpclient.ErrUnexpectedRequest) {
 		t.Errorf("third request = %v, want ErrUnexpectedRequest", err)
 	}
 }

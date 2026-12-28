@@ -560,10 +560,7 @@ func (s *Schedule) Work(ctx context.Context, now func() time.Time) error {
 			next = last.Add(step)
 		}
 
-		wait := next.Sub(cur)
-		if wait < 0 {
-			wait = 0
-		}
+		wait := max(next.Sub(cur), 0)
 
 		timer := time.NewTimer(wait)
 

@@ -40,7 +40,10 @@ func TestFakeBroadcastPublishAndDispatched(t *testing.T) {
 		t.Error("Publish(reserved event) = nil, want error")
 	}
 
-	if diff := cmp.Diff([]PostPublished{{ID: 1, Title: "Hello"}}, broadcast.Dispatched[PostPublished](fake)); diff != "" {
+	if diff := cmp.Diff(
+		[]PostPublished{{ID: 1, Title: "Hello"}},
+		broadcast.Dispatched[PostPublished](fake),
+	); diff != "" {
 		t.Errorf("Dispatched[PostPublished] (-want +got):\n%s", diff)
 	}
 

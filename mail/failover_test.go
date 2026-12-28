@@ -351,6 +351,8 @@ func TestFailoverDecisionsByTransport(t *testing.T) {
 		{
 			name: "resend/client timeout after body sent does not fail over",
 			primary: func(t *testing.T) Transport {
+				t.Helper()
+
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					_, _ = io.Copy(io.Discard, r.Body)
 					time.Sleep(150 * time.Millisecond)
@@ -472,6 +474,8 @@ func TestFailoverDecisionsByTransport(t *testing.T) {
 		{
 			name: "smtp/banner 421 fails over",
 			primary: func(t *testing.T) Transport {
+				t.Helper()
+
 				port := startScriptSMTP(t, scriptSMTP{banner: "421 4.3.2 service temporarily unavailable"})
 				return NewSMTP(SMTPConfig{Host: "127.0.0.1", Port: port, InsecureSkipTLS: true})
 			},
@@ -480,6 +484,8 @@ func TestFailoverDecisionsByTransport(t *testing.T) {
 		{
 			name: "smtp/banner drop fails over",
 			primary: func(t *testing.T) Transport {
+				t.Helper()
+
 				port := startScriptSMTP(t, scriptSMTP{dropAt: "banner"})
 				return NewSMTP(SMTPConfig{Host: "127.0.0.1", Port: port, InsecureSkipTLS: true})
 			},
@@ -488,6 +494,8 @@ func TestFailoverDecisionsByTransport(t *testing.T) {
 		{
 			name: "smtp/missing starttls fails over",
 			primary: func(t *testing.T) Transport {
+				t.Helper()
+
 				port := startScriptSMTP(t, scriptSMTP{starttls: false})
 				return NewSMTP(SMTPConfig{Host: "127.0.0.1", Port: port})
 			},
@@ -496,6 +504,8 @@ func TestFailoverDecisionsByTransport(t *testing.T) {
 		{
 			name: "smtp/auth 535 does not fail over",
 			primary: func(t *testing.T) Transport {
+				t.Helper()
+
 				port := startScriptSMTP(t, scriptSMTP{authReply: "535 5.7.8 authentication failed"})
 				return NewSMTP(SMTPConfig{
 					Host: "127.0.0.1", Port: port, Username: "u", Password: config.NewSecret("p"),
@@ -507,6 +517,8 @@ func TestFailoverDecisionsByTransport(t *testing.T) {
 		{
 			name: "smtp/rcpt 451 temporary failure fails over",
 			primary: func(t *testing.T) Transport {
+				t.Helper()
+
 				port := startScriptSMTP(t, scriptSMTP{rcptReply: "451 4.7.1 try again later"})
 				return NewSMTP(SMTPConfig{Host: "127.0.0.1", Port: port, InsecureSkipTLS: true})
 			},
@@ -515,6 +527,8 @@ func TestFailoverDecisionsByTransport(t *testing.T) {
 		{
 			name: "smtp/rcpt 550 user unknown does not fail over",
 			primary: func(t *testing.T) Transport {
+				t.Helper()
+
 				port := startScriptSMTP(t, scriptSMTP{rcptReply: "550 5.1.1 user unknown"})
 				return NewSMTP(SMTPConfig{Host: "127.0.0.1", Port: port, InsecureSkipTLS: true})
 			},
@@ -523,6 +537,8 @@ func TestFailoverDecisionsByTransport(t *testing.T) {
 		{
 			name: "smtp/data cmd 421 fails over",
 			primary: func(t *testing.T) Transport {
+				t.Helper()
+
 				port := startScriptSMTP(t, scriptSMTP{dataReply: "421 shutting down"})
 				return NewSMTP(SMTPConfig{Host: "127.0.0.1", Port: port, InsecureSkipTLS: true})
 			},
@@ -531,6 +547,8 @@ func TestFailoverDecisionsByTransport(t *testing.T) {
 		{
 			name: "smtp/data end 451 explicit rejection fails over",
 			primary: func(t *testing.T) Transport {
+				t.Helper()
+
 				port := startScriptSMTP(t, scriptSMTP{endReply: "451 temporary local problem"})
 				return NewSMTP(SMTPConfig{Host: "127.0.0.1", Port: port, InsecureSkipTLS: true})
 			},
@@ -539,6 +557,8 @@ func TestFailoverDecisionsByTransport(t *testing.T) {
 		{
 			name: "smtp/data end 554 spam rejected does not fail over",
 			primary: func(t *testing.T) Transport {
+				t.Helper()
+
 				port := startScriptSMTP(t, scriptSMTP{endReply: "554 5.7.1 rejected as spam"})
 				return NewSMTP(SMTPConfig{Host: "127.0.0.1", Port: port, InsecureSkipTLS: true})
 			},
@@ -547,6 +567,8 @@ func TestFailoverDecisionsByTransport(t *testing.T) {
 		{
 			name: "smtp/data end connection drop is ambiguous and does not fail over",
 			primary: func(t *testing.T) Transport {
+				t.Helper()
+
 				port := startScriptSMTP(t, scriptSMTP{dropAt: "end"})
 				return NewSMTP(SMTPConfig{Host: "127.0.0.1", Port: port, InsecureSkipTLS: true})
 			},
@@ -555,6 +577,8 @@ func TestFailoverDecisionsByTransport(t *testing.T) {
 		{
 			name: "smtp/data end timeout is ambiguous and does not fail over",
 			primary: func(t *testing.T) Transport {
+				t.Helper()
+
 				port := startScriptSMTP(t, scriptSMTP{hangAt: "end"})
 				return NewSMTP(SMTPConfig{
 					Host: "127.0.0.1", Port: port, InsecureSkipTLS: true, Timeout: 60 * time.Millisecond,
@@ -565,6 +589,8 @@ func TestFailoverDecisionsByTransport(t *testing.T) {
 		{
 			name: "smtp/quit error after 250 accept does not fail over",
 			primary: func(t *testing.T) Transport {
+				t.Helper()
+
 				port := startScriptSMTP(t, scriptSMTP{dropAt: "quit"})
 				return NewSMTP(SMTPConfig{Host: "127.0.0.1", Port: port, InsecureSkipTLS: true})
 			},

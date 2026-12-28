@@ -67,7 +67,7 @@ func testJSON(ctx context.Context, t *testing.T, db *database.DB) {
 
 	base := orm.QueryOf[document](db)
 	where := func(path string, args ...any) orm.Query[document] { return base.WhereJSON("options", path, args...) }
-	contains := func(path string, v any) orm.Query[document] { return base.WhereJSONContains("options", path, v) }
+	contains := func(v any) orm.Query[document] { return base.WhereJSONContains("options", "tags", v) }
 
 	cases := []struct {
 		name string
@@ -94,19 +94,21 @@ func testJSON(ctx context.Context, t *testing.T, db *database.DB) {
 		{"boolean as string", where("draft", "true"), []string{"str"}},
 		{"not true", where("draft", "!=", true), []string{"en", "str"}},
 		{"nested key with a dash", where("meta.region-code", "br"), []string{"pt"}},
-		{"contains string", contains("tags", "audio"), []string{"pt"}},
-		{"contains in two", contains("tags", "video"), []string{"pt", "en"}},
-		{"contains number", contains("tags", 1), []string{"nulls"}},
-		{"contains numeric string", contains("tags", "1"), []string{"nulls"}},
-		{"contains boolean", contains("tags", true), []string{"nulls"}},
-		{"contains null", contains("tags", nil), []string{"nulls"}},
-		{"contains markup", contains("tags", "<a&b>"), []string{"nulls"}},
-		{"no partial element", contains("tags", "aud"), nil},
+		{"contains string", contains("audio"), []string{"pt"}},
+		{"contains in two", contains("video"), []string{"pt", "en"}},
+		{"contains number", contains(1), []string{"nulls"}},
+		{"contains numeric string", contains("1"), []string{"nulls"}},
+		{"contains boolean", contains(true), []string{"nulls"}},
+		{"contains null", contains(nil), []string{"nulls"}},
+		{"contains markup", contains("<a&b>"), []string{"nulls"}},
+		{"no partial element", contains("aud"), nil},
 		{"root array", base.WhereJSONContains("labels", "", "a"), []string{"pt"}},
 		{"or", where("language", "en").OrWhereJSONContains("options", "tags", "audio"), []string{"pt", "en"}},
 	}
 
-	for _, c := range cases {
+	for i := range cases {
+		c := &cases[i]
+
 		got, err := c.q.OrderBy("id", orm.Asc).Pluck[string](ctx, "name")
 		if err != nil {
 			t.Errorf("%s: %v", c.name, err)

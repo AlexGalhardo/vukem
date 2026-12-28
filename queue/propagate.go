@@ -215,19 +215,30 @@ func scopedID(prefix, kind, key string, scope []string) string {
 	return prefix + "s:" + hex.EncodeToString(sum[:16])
 }
 
+// injectPropagators applies props to ctx recursively so context derivation
+// does not reassign ctx inside a loop.
+func injectPropagators(
+	ctx context.Context, props []Propagator, meta map[string]string, optionalOnly bool,
+) context.Context {
+	if len(props) == 0 {
+		return ctx
+	}
+
+	p := props[0]
+	if v, ok := meta[p.metaKey()]; ok && (!optionalOnly || p.Optional) {
+		ctx = p.Inject(ctx, v)
+	}
+
+	return injectPropagators(ctx, props[1:], meta, optionalOnly)
+}
+
 // injectMeta puts the values of meta into ctx. A key without a propagator here is ignored.
 func (q *Queue) injectMeta(ctx context.Context, meta map[string]string) context.Context {
 	if len(meta) == 0 {
 		return ctx
 	}
 
-	for _, p := range q.propagatorList() {
-		if v, ok := meta[p.metaKey()]; ok {
-			ctx = p.Inject(ctx, v)
-		}
-	}
-
-	return ctx
+	return injectPropagators(ctx, q.propagatorList(), meta, false)
 }
 
 // observerContext is ctx with the Optional values of m, for the report of an attempt: a tracer needs them to place
@@ -253,11 +264,5 @@ func (q *Queue) observerContext(ctx context.Context, meta map[string]string) (ou
 		}
 	}()
 
-	for _, p := range q.propagatorList() {
-		if v, ok := meta[p.metaKey()]; ok && p.Optional {
-			out = p.Inject(out, v)
-		}
-	}
-
-	return out
+	return injectPropagators(out, q.propagatorList(), meta, true)
 }

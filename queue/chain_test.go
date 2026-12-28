@@ -64,6 +64,8 @@ func chainDrivers() map[string]func(t *testing.T) queue.Driver {
 		"sync":   func(*testing.T) queue.Driver { return queue.Sync{} },
 		"memory": func(*testing.T) queue.Driver { return queue.NewMemory() },
 		"database": func(t *testing.T) queue.Driver {
+			t.Helper()
+
 			return newDatabaseDriver(t, openSQLite(t), queue.DatabaseOptions{})
 		},
 	}
@@ -83,7 +85,9 @@ func TestChainRunsStepsInOrder(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if err := q.Work(t.Context(), queue.WorkOptions{Queues: []string{"media"}, StopWhenEmpty: true}); err != nil {
+			if err := q.Work(
+				t.Context(), queue.WorkOptions{Queues: []string{"media"}, StopWhenEmpty: true},
+			); err != nil {
 				t.Fatal(err)
 			}
 

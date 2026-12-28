@@ -78,7 +78,7 @@ func TestBackgroundOutlivesTheRequest(t *testing.T) {
 	server := httptest.NewServer(handler)
 	defer server.Close()
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/posts/1", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/posts/1", http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}

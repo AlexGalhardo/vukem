@@ -220,10 +220,8 @@ func (d *Database) CreateBatch(ctx context.Context, ex database.Executor, rec *B
 		return d.pushAll(ctx, run, jobs)
 	}
 
-	if ex != nil {
-		if _, isTx := ex.(*database.Tx); isTx {
-			return insert(ex)
-		}
+	if _, isTx := ex.(*database.Tx); isTx {
+		return insert(ex)
 	}
 
 	return d.db.Tx(ctx, func(tx *database.Tx) error { return insert(tx) })
@@ -351,37 +349,40 @@ func (d *Database) lockBatchRow(ctx context.Context, tx *database.Tx, id string,
 	return &row, nil
 }
 
-// dropWaitingBatchJobs deletes unreserved member jobs of batchID inside tx and
-// marks their bits in row.settled, decrementing row.pending for each newly
-// accounted job.
-func (d *Database) dropWaitingBatchJobs(ctx context.Context, tx *database.Tx, batchID string, row *batchRow) error {
-	dl := tx.Dialect()
-	lo, hi := "b:"+batchID+":", "b:"+batchID+";"
-
-	rows, err := tx.QueryContext(ctx, d.q(dl,
+func (d *Database) waitingBatchJobIDs(ctx context.Context, tx *database.Tx, lo, hi string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, d.q(tx.Dialect(),
 		`SELECT id FROM {j} WHERE id >= ? AND id < ? AND reserved_at = 0`), lo, hi)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	defer rows.Close()
 
 	var ids []string
 
 	for rows.Next() {
 		var jid string
 		if err := rows.Scan(&jid); err != nil {
-			_ = rows.Close()
-			return err
+			return nil, err
 		}
 
 		ids = append(ids, jid)
 	}
 
 	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
+		return nil, err
 	}
 
-	if err := rows.Close(); err != nil {
+	return ids, nil
+}
+
+// dropWaitingBatchJobs deletes unreserved member jobs of batchID inside tx and
+// marks their bits in row.settled, decrementing row.pending for each newly
+// accounted job.
+func (d *Database) dropWaitingBatchJobs(ctx context.Context, tx *database.Tx, batchID string, row *batchRow) error {
+	lo, hi := "b:"+batchID+":", "b:"+batchID+";"
+
+	ids, err := d.waitingBatchJobIDs(ctx, tx, lo, hi)
+	if err != nil {
 		return err
 	}
 
@@ -389,7 +390,7 @@ func (d *Database) dropWaitingBatchJobs(ctx context.Context, tx *database.Tx, ba
 		return nil
 	}
 
-	if _, err := tx.ExecContext(ctx, d.q(dl,
+	if _, err := tx.ExecContext(ctx, d.q(tx.Dialect(),
 		`DELETE FROM {j} WHERE id >= ? AND id < ? AND reserved_at = 0`), lo, hi); err != nil {
 		return err
 	}
@@ -403,68 +404,86 @@ func (d *Database) dropWaitingBatchJobs(ctx context.Context, tx *database.Tx, ba
 	return nil
 }
 
+func buildFinallyCallback(row *batchRow, now time.Time) (*Message, error) {
+	fin, err := decodeStoredMessage(row.finallyRaw)
+	if err != nil {
+		return nil, err
+	}
+
+	firstFailure, err := decodeFailure(row.firstFailureRaw)
+	if err != nil {
+		return nil, err
+	}
+
+	return WithBatchFailure(cloneCallback(fin, now), firstFailure)
+}
+
 // CancelBatch implements Batcher.
 func (d *Database) CancelBatch(ctx context.Context, id, scope string) ([]*Message, error) {
 	var callbacks []*Message
 
 	err := d.db.Tx(ctx, func(tx *database.Tx) error {
-		row, err := d.lockBatchRow(ctx, tx, id, &scope)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrBatchNotFound
-		}
+		var txErr error
 
-		if err != nil {
-			return err
-		}
+		callbacks, txErr = d.cancelBatchInTx(ctx, tx, id, scope)
 
-		if row.finishedAt > 0 {
-			return nil
-		}
-
-		now := d.clock().UTC()
-		nowMS := ms(now)
-
-		if row.cancelledAt == 0 {
-			row.cancelledAt = nowMS
-		}
-
-		if err := d.dropWaitingBatchJobs(ctx, tx, id, row); err != nil {
-			return err
-		}
-
-		if row.pending == 0 && row.finishedAt == 0 {
-			row.finishedAt = nowMS
-
-			if row.finallyRaw != "" {
-				fin, err := decodeStoredMessage(row.finallyRaw)
-				if err != nil {
-					return err
-				}
-
-				firstFailure, err := decodeFailure(row.firstFailureRaw)
-				if err != nil {
-					return err
-				}
-
-				cb, err := WithBatchFailure(cloneCallback(fin, now), firstFailure)
-				if err != nil {
-					return err
-				}
-
-				callbacks = append(callbacks, cb)
-			}
-		}
-
-		if _, err := tx.ExecContext(ctx, d.q(tx.Dialect(),
-			`UPDATE {b} SET pending = ?, settled = ?, cancelled_at = ?, finished_at = ? WHERE id = ?`),
-			row.pending, hex.EncodeToString(row.settled), row.cancelledAt, row.finishedAt, id,
-		); err != nil {
-			return err
-		}
-
-		return d.pushAll(ctx, tx, callbacks)
+		return txErr
 	})
 	if err != nil {
+		return nil, err
+	}
+
+	return callbacks, nil
+}
+
+func (d *Database) cancelBatchInTx(ctx context.Context, tx *database.Tx, id, scope string) ([]*Message, error) {
+	row, err := d.lockBatchRow(ctx, tx, id, &scope)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrBatchNotFound
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	if row.finishedAt > 0 {
+		return nil, nil
+	}
+
+	now := d.clock().UTC()
+	nowMS := ms(now)
+
+	if row.cancelledAt == 0 {
+		row.cancelledAt = nowMS
+	}
+
+	if err := d.dropWaitingBatchJobs(ctx, tx, id, row); err != nil {
+		return nil, err
+	}
+
+	var callbacks []*Message
+
+	if row.pending == 0 && row.finishedAt == 0 {
+		row.finishedAt = nowMS
+
+		if row.finallyRaw != "" {
+			cb, err := buildFinallyCallback(row, now)
+			if err != nil {
+				return nil, err
+			}
+
+			callbacks = append(callbacks, cb)
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, d.q(tx.Dialect(),
+		`UPDATE {b} SET pending = ?, settled = ?, cancelled_at = ?, finished_at = ? WHERE id = ?`),
+		row.pending, hex.EncodeToString(row.settled), row.cancelledAt, row.finishedAt, id,
+	); err != nil {
+		return nil, err
+	}
+
+	if err := d.pushAll(ctx, tx, callbacks); err != nil {
 		return nil, err
 	}
 
@@ -500,128 +519,170 @@ func (d *Database) settleBatchTx(ctx context.Context, m *Message, where string, 
 	var callbacks []*Message
 
 	err := d.db.Tx(ctx, func(tx *database.Tx) error {
-		callbacks = nil
+		var txErr error
 
-		// Delete first: if the reservation was lost, touch nothing.
-		if err := settled(tx.ExecContext(ctx, d.q(tx.Dialect(), `DELETE FROM {j}`+where), args...)); err != nil {
-			return err
-		}
+		callbacks, txErr = d.settleBatchInTx(ctx, tx, m, where, args, batchID, index, outcome, failure)
 
-		now := d.clock().UTC()
-		nowMS := ms(now)
-
-		if outcome == BatchFailed {
-			if _, err := tx.ExecContext(ctx, d.q(tx.Dialect(), `DELETE FROM {f} WHERE id = ?`), m.ID); err != nil {
-				return err
-			}
-
-			stmt, insArgs, err := insertJob("{f}", m, "failed_at", nowMS)
-			if err != nil {
-				return err
-			}
-
-			if _, err := tx.ExecContext(ctx, d.q(tx.Dialect(), stmt), insArgs...); err != nil {
-				return err
-			}
-		}
-
-		row, err := d.lockBatchRow(ctx, tx, batchID, nil)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-
-		if err != nil {
-			return err
-		}
-
-		// Duplicate settlement (e.g. retried failed job or unfenced delivery):
-		// job is acked/failed above, counters and callbacks stay untouched.
-		if !markSettled(row.settled, index) {
-			return nil
-		}
-
-		row.pending = max(row.pending-1, 0)
-
-		if outcome == BatchFailed {
-			row.failed++
-
-			if row.firstFailureRaw == "" && failure != nil {
-				row.firstFailureRaw, err = encodeFailure(failure)
-				if err != nil {
-					return err
-				}
-			}
-
-			// Catch fires at most once, on the first failure of a non-cancelled batch.
-			if !row.catchDispatched && row.cancelledAt == 0 && row.catchRaw != "" {
-				row.catchDispatched = true
-
-				catchMsg, err := decodeStoredMessage(row.catchRaw)
-				if err != nil {
-					return err
-				}
-
-				cb, err := WithBatchFailure(cloneCallback(catchMsg, now), failure)
-				if err != nil {
-					return err
-				}
-
-				callbacks = append(callbacks, cb)
-			}
-
-			if !row.allowFailures && row.cancelledAt == 0 {
-				row.cancelledAt = nowMS
-				if err := d.dropWaitingBatchJobs(ctx, tx, batchID, row); err != nil {
-					return err
-				}
-			}
-		}
-
-		if row.pending == 0 && row.finishedAt == 0 {
-			row.finishedAt = nowMS
-
-			if row.failed == 0 && row.cancelledAt == 0 && row.thenRaw != "" {
-				thenMsg, err := decodeStoredMessage(row.thenRaw)
-				if err != nil {
-					return err
-				}
-
-				callbacks = append(callbacks, cloneCallback(thenMsg, now))
-			}
-
-			if row.finallyRaw != "" {
-				finMsg, err := decodeStoredMessage(row.finallyRaw)
-				if err != nil {
-					return err
-				}
-
-				firstFailure, err := decodeFailure(row.firstFailureRaw)
-				if err != nil {
-					return err
-				}
-
-				cb, err := WithBatchFailure(cloneCallback(finMsg, now), firstFailure)
-				if err != nil {
-					return err
-				}
-
-				callbacks = append(callbacks, cb)
-			}
-		}
-
-		if _, err := tx.ExecContext(ctx, d.q(tx.Dialect(),
-			`UPDATE {b} SET pending = ?, failed = ?, catch_dispatched = ?, settled = ?,
-				first_failure = ?, cancelled_at = ?, finished_at = ? WHERE id = ?`),
-			row.pending, row.failed, boolInt(row.catchDispatched), hex.EncodeToString(row.settled),
-			row.firstFailureRaw, row.cancelledAt, row.finishedAt, batchID,
-		); err != nil {
-			return err
-		}
-
-		return d.pushAll(ctx, tx, callbacks)
+		return txErr
 	})
 	if err != nil {
 		return nil, err
+	}
+
+	return callbacks, nil
+}
+
+func (d *Database) settleBatchInTx(ctx context.Context, tx *database.Tx, m *Message, where string, args []any,
+	batchID string, index int, outcome BatchOutcome, failure *Failure,
+) ([]*Message, error) {
+	// Delete first: if the reservation was lost, touch nothing.
+	if err := settled(tx.ExecContext(ctx, d.q(tx.Dialect(), `DELETE FROM {j}`+where), args...)); err != nil {
+		return nil, err
+	}
+
+	now := d.clock().UTC()
+	nowMS := ms(now)
+
+	if outcome == BatchFailed {
+		if err := d.recordFailedBatchJob(ctx, tx, m, nowMS); err != nil {
+			return nil, err
+		}
+	}
+
+	row, err := d.lockBatchRow(ctx, tx, batchID, nil)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	// Duplicate settlement (e.g. retried failed job or unfenced delivery):
+	// job is acked/failed above, counters and callbacks stay untouched.
+	if !markSettled(row.settled, index) {
+		return nil, nil
+	}
+
+	row.pending = max(row.pending-1, 0)
+
+	var callbacks []*Message
+
+	if outcome == BatchFailed {
+		cb, err := d.applyBatchFailure(ctx, tx, batchID, row, failure, now, nowMS)
+		if err != nil {
+			return nil, err
+		}
+
+		if cb != nil {
+			callbacks = append(callbacks, cb)
+		}
+	}
+
+	doneCBs, err := finishBatchCallbacks(row, now, nowMS)
+	if err != nil {
+		return nil, err
+	}
+
+	callbacks = append(callbacks, doneCBs...)
+
+	if _, err := tx.ExecContext(ctx, d.q(tx.Dialect(),
+		`UPDATE {b} SET pending = ?, failed = ?, catch_dispatched = ?, settled = ?,
+			first_failure = ?, cancelled_at = ?, finished_at = ? WHERE id = ?`),
+		row.pending, row.failed, boolInt(row.catchDispatched), hex.EncodeToString(row.settled),
+		row.firstFailureRaw, row.cancelledAt, row.finishedAt, batchID,
+	); err != nil {
+		return nil, err
+	}
+
+	if err := d.pushAll(ctx, tx, callbacks); err != nil {
+		return nil, err
+	}
+
+	return callbacks, nil
+}
+
+func (d *Database) recordFailedBatchJob(ctx context.Context, tx *database.Tx, m *Message, nowMS int64) error {
+	if _, err := tx.ExecContext(ctx, d.q(tx.Dialect(), `DELETE FROM {f} WHERE id = ?`), m.ID); err != nil {
+		return err
+	}
+
+	stmt, insArgs, err := insertJob("{f}", m, "failed_at", nowMS)
+	if err != nil {
+		return err
+	}
+
+	_, err = tx.ExecContext(ctx, d.q(tx.Dialect(), stmt), insArgs...)
+
+	return err
+}
+
+func (d *Database) applyBatchFailure(
+	ctx context.Context, tx *database.Tx, batchID string, row *batchRow, failure *Failure, now time.Time, nowMS int64,
+) (*Message, error) {
+	row.failed++
+
+	if row.firstFailureRaw == "" && failure != nil {
+		raw, err := encodeFailure(failure)
+		if err != nil {
+			return nil, err
+		}
+
+		row.firstFailureRaw = raw
+	}
+
+	var catchCB *Message
+
+	// Catch fires at most once, on the first failure of a non-cancelled batch.
+	if !row.catchDispatched && row.cancelledAt == 0 && row.catchRaw != "" {
+		row.catchDispatched = true
+
+		catchMsg, err := decodeStoredMessage(row.catchRaw)
+		if err != nil {
+			return nil, err
+		}
+
+		catchCB, err = WithBatchFailure(cloneCallback(catchMsg, now), failure)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if !row.allowFailures && row.cancelledAt == 0 {
+		row.cancelledAt = nowMS
+		if err := d.dropWaitingBatchJobs(ctx, tx, batchID, row); err != nil {
+			return nil, err
+		}
+	}
+
+	return catchCB, nil
+}
+
+func finishBatchCallbacks(row *batchRow, now time.Time, nowMS int64) ([]*Message, error) {
+	if row.pending != 0 || row.finishedAt != 0 {
+		return nil, nil
+	}
+
+	row.finishedAt = nowMS
+
+	var callbacks []*Message
+
+	if row.failed == 0 && row.cancelledAt == 0 && row.thenRaw != "" {
+		thenMsg, err := decodeStoredMessage(row.thenRaw)
+		if err != nil {
+			return nil, err
+		}
+
+		callbacks = append(callbacks, cloneCallback(thenMsg, now))
+	}
+
+	if row.finallyRaw != "" {
+		cb, err := buildFinallyCallback(row, now)
+		if err != nil {
+			return nil, err
+		}
+
+		callbacks = append(callbacks, cb)
 	}
 
 	return callbacks, nil

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/AlexGalhardo/vukem/cache"
@@ -108,7 +109,7 @@ func ExampleUse() {
 		return nil
 	}, queue.Use(
 		queue.WithoutOverlapping(locks, func(_ context.Context, j SendInvoice) string {
-			return fmt.Sprint(j.OrderID)
+			return strconv.FormatInt(j.OrderID, 10)
 		}, 0),
 		queue.Throttle(limiter, "billing-api"),
 	)))

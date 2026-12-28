@@ -140,17 +140,22 @@ func testThrough(ctx context.Context, t *testing.T, db *database.DB) {
 
 	popular := func(q orm.Query[entry]) orm.Query[entry] { return q.Where("points", ">=", 30) }
 
-	for name, c := range map[string]struct {
+	cases := []struct {
+		name string
 		q    orm.Query[region]
 		want []string
 	}{
-		"where has":    {byName.WhereHas("Entries", popular), []string{"north"}},
-		"doesnt have":  {byName.WhereDoesntHave[entry]("Entries", nil), []string{"empty"}},
-		"join through": {byName.JoinRelation("Entries").Where("dbt_entries.points", "<", 10), []string{"south"}},
-	} {
+		{"where has", byName.WhereHas("Entries", popular), []string{"north"}},
+		{"doesnt have", byName.WhereDoesntHave[entry]("Entries", nil), []string{"empty"}},
+		{"join through", byName.JoinRelation("Entries").Where("dbt_entries.points", "<", 10), []string{"south"}},
+	}
+
+	for i := range cases {
+		c := &cases[i]
+
 		names, err := c.q.Pluck[string](ctx, "name")
 		if err != nil || !slices.Equal(names, c.want) {
-			t.Errorf("%s = %v, %v; want %v", name, names, err, c.want)
+			t.Errorf("%s = %v, %v; want %v", c.name, names, err, c.want)
 		}
 	}
 }

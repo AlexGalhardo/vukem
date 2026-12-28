@@ -877,119 +877,129 @@ func scheduleCommands() []Command {
 		CommandFunc{
 			CommandName: "schedule:run",
 			Desc:        "Run the scheduled tasks due now (call it every minute from cron)",
-			Fn: func(ctx context.Context, app *App, _ []string) error {
-				s, err := app.Schedule()
-				if err != nil {
-					return err
-				}
-
-				var sub []string
-				for _, t := range s.Tasks() {
-					if t.Interval() > 0 {
-						sub = append(sub, t.Name())
-					}
-				}
-
-				if len(sub) > 0 {
-					return fmt.Errorf("%w: %s", schedule.ErrSubMinuteNeedsWork, strings.Join(sub, ", "))
-				}
-
-				return s.RunDue(ctx, app.now().Truncate(time.Minute))
-			},
+			Fn:          runScheduleRun,
 		},
 		CommandFunc{
 			CommandName: "schedule:work",
 			Desc:        "Run the scheduler in the foreground (pair with SCHEDULE_IN_SERVE=false on serve)",
-			Fn: func(ctx context.Context, app *App, _ []string) error {
-				if err := app.RequireMailer(); err != nil {
-					return err
-				}
-
-				s, err := app.Schedule()
-				if err != nil {
-					return err
-				}
-
-				app.Log.InfoContext(ctx, "scheduler started", "tasks", len(s.Tasks()))
-
-				return s.Work(ctx, app.now)
-			},
+			Fn:          runScheduleWork,
 		},
 		CommandFunc{
 			CommandName: "schedule:list",
 			Desc:        "List the scheduled tasks and their next run",
-			Fn: func(_ context.Context, app *App, _ []string) error {
-				s, err := app.Schedule()
-				if err != nil {
-					return err
-				}
-
-				if len(s.Tasks()) == 0 {
-					return errors.New("no scheduled tasks (declare them in routes/schedule.go)")
-				}
-
-				tw := tabwriter.NewWriter(app.stdout, 0, 4, 2, ' ', 0)
-				fmt.Fprintln(tw, "TASK\tEXPRESSION\tNEXT RUN")
-
-				now := app.now()
-				for _, t := range s.Tasks() {
-					next := s.Next(t, now)
-					fmt.Fprintf(tw, "%s\t%s\t%s\n", t.Name(), t.Expression(),
-						strings.Replace(next.Format(time.RFC3339), "0001-01-01T00:00:00Z", "never", 1))
-				}
-
-				return tw.Flush()
-			},
+			Fn:          runScheduleList,
 		},
 		CommandFunc{
 			CommandName: "session:prune",
 			Desc:        "Delete expired database sessions (scheduled hourly with SESSION_DRIVER=database)",
-			Fn: func(ctx context.Context, app *App, _ []string) error {
-				if _, err := app.Sessions(); err != nil {
-					return err
-				}
-
-				if app.sessPruner == nil {
-					fmt.Fprintln(app.stdout, "Sessions are not stored in the database: nothing to prune.")
-					return nil
-				}
-
-				n, err := app.sessPruner.Prune(ctx)
-				if err != nil {
-					return err
-				}
-
-				fmt.Fprintf(app.stdout, "Pruned %d expired sessions.\n", n)
-
-				return nil
-			},
+			Fn:          runSessionPrune,
 		},
 		CommandFunc{
 			CommandName: "cache:prune",
 			Desc:        "Delete expired database cache entries (scheduled hourly with CACHE_STORE=database)",
-			Fn: func(ctx context.Context, app *App, _ []string) error {
-				c, err := app.Cache()
-				if err != nil {
-					return err
-				}
-
-				p, ok := storePruner(c.Store())
-				if !ok {
-					fmt.Fprintln(app.stdout, "The cache does not keep expired entries: nothing to prune.")
-					return nil
-				}
-
-				n, err := p.Prune(ctx)
-				if err != nil {
-					return err
-				}
-
-				fmt.Fprintf(app.stdout, "Pruned %d expired cache entries.\n", n)
-
-				return nil
-			},
+			Fn:          runCachePrune,
 		},
 	}
+}
+
+func runScheduleRun(ctx context.Context, app *App, _ []string) error {
+	s, err := app.Schedule()
+	if err != nil {
+		return err
+	}
+
+	var sub []string
+	for _, t := range s.Tasks() {
+		if t.Interval() > 0 {
+			sub = append(sub, t.Name())
+		}
+	}
+
+	if len(sub) > 0 {
+		return fmt.Errorf("%w: %s", schedule.ErrSubMinuteNeedsWork, strings.Join(sub, ", "))
+	}
+
+	return s.RunDue(ctx, app.now().Truncate(time.Minute))
+}
+
+func runScheduleWork(ctx context.Context, app *App, _ []string) error {
+	if err := app.RequireMailer(); err != nil {
+		return err
+	}
+
+	s, err := app.Schedule()
+	if err != nil {
+		return err
+	}
+
+	app.Log.InfoContext(ctx, "scheduler started", "tasks", len(s.Tasks()))
+
+	return s.Work(ctx, app.now)
+}
+
+func runScheduleList(_ context.Context, app *App, _ []string) error {
+	s, err := app.Schedule()
+	if err != nil {
+		return err
+	}
+
+	if len(s.Tasks()) == 0 {
+		return errors.New("no scheduled tasks (declare them in routes/schedule.go)")
+	}
+
+	tw := tabwriter.NewWriter(app.stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "TASK\tEXPRESSION\tNEXT RUN")
+
+	now := app.now()
+	for _, t := range s.Tasks() {
+		next := s.Next(t, now)
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", t.Name(), t.Expression(),
+			strings.Replace(next.Format(time.RFC3339), "0001-01-01T00:00:00Z", "never", 1))
+	}
+
+	return tw.Flush()
+}
+
+func runSessionPrune(ctx context.Context, app *App, _ []string) error {
+	if _, err := app.Sessions(); err != nil {
+		return err
+	}
+
+	if app.sessPruner == nil {
+		fmt.Fprintln(app.stdout, "Sessions are not stored in the database: nothing to prune.")
+		return nil
+	}
+
+	n, err := app.sessPruner.Prune(ctx)
+	if err != nil {
+		return err
+	}
+
+	fmt.Fprintf(app.stdout, "Pruned %d expired sessions.\n", n)
+
+	return nil
+}
+
+func runCachePrune(ctx context.Context, app *App, _ []string) error {
+	c, err := app.Cache()
+	if err != nil {
+		return err
+	}
+
+	p, ok := storePruner(c.Store())
+	if !ok {
+		fmt.Fprintln(app.stdout, "The cache does not keep expired entries: nothing to prune.")
+		return nil
+	}
+
+	n, err := p.Prune(ctx)
+	if err != nil {
+		return err
+	}
+
+	fmt.Fprintf(app.stdout, "Pruned %d expired cache entries.\n", n)
+
+	return nil
 }
 
 // pruner is a store that keeps expired rows until pruned (database cache).

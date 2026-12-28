@@ -126,6 +126,15 @@ func (f flexible[T]) lookup(ctx context.Context) (aged, bool, error) {
 	return e, ok, err
 }
 
+func parseAged(b []byte) (aged, bool) {
+	var e aged
+	if json.Unmarshal(b, &e) != nil || e.Value == nil {
+		return aged{}, false
+	}
+
+	return e, true
+}
+
 // read returns the stored entry; a value that is not one is a miss.
 func (f flexible[T]) read(ctx context.Context) (aged, bool, error) {
 	b, ok, err := f.c.store.Get(ctx, f.key)
@@ -133,12 +142,9 @@ func (f flexible[T]) read(ctx context.Context) (aged, bool, error) {
 		return aged{}, false, err
 	}
 
-	var e aged
-	if json.Unmarshal(b, &e) != nil || e.Value == nil {
-		return aged{}, false, nil
-	}
+	e, valid := parseAged(b)
 
-	return e, true, nil
+	return e, valid, nil
 }
 
 func (f flexible[T]) write(ctx context.Context, value []byte) error {

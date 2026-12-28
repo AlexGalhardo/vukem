@@ -122,7 +122,9 @@ func TestOptionalValuesAreDroppedWithoutTheMetaColumn(t *testing.T) {
 		t.Fatalf("Dispatch() = %v", err)
 	}
 
-	err := db.Tx(ctx, func(tx *database.Tx) error { return q.DispatchTx(ctx, tx, sendInvoice{}, queue.OnQueue("other")) })
+	err := db.Tx(ctx, func(tx *database.Tx) error {
+		return q.DispatchTx(ctx, tx, sendInvoice{}, queue.OnQueue("other"))
+	})
 	if err != nil {
 		t.Fatalf("DispatchTx() = %v", err)
 	}
@@ -132,7 +134,9 @@ func TestOptionalValuesAreDroppedWithoutTheMetaColumn(t *testing.T) {
 	}
 
 	for range 2 {
-		if err := q.Dispatch(ctx, sendInvoice{}, queue.OnQueue("debounced"), queue.Debounce("d", time.Nanosecond, time.Second)); err != nil {
+		if err := q.Dispatch(
+			ctx, sendInvoice{}, queue.OnQueue("debounced"), queue.Debounce("d", time.Nanosecond, time.Second),
+		); err != nil {
 			t.Fatalf("Dispatch(Debounce) = %v", err)
 		}
 	}
