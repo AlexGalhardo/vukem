@@ -212,7 +212,7 @@ Each entry has this shape:
 - Severity: critical | high | medium | low
 - Status: open
 - Date: YYYY-MM-DD
-- Docs: https://vukem.dev/docs/<page> (heading)
+- Docs: https://alexgalhardo.github.io/vukem/docs/<page> (heading)
 - Finding: what was observed
 - Minimal repro: the smallest code or command that shows it
 - Suggested fix: what the app would expect

@@ -325,7 +325,7 @@ func authInstalled() string {
 		"catalogs up front -- install:auth --locales " + strings.Join(availableLocales(), ",") + " -- and a later\n" +
 		"install:auth writes catalogs only for the locales the project already has, so\n" +
 		"one you delete is never put back.\n" +
-		"  https://vukem.dev/docs/digging-deeper/localization\n\n"
+		"  https://alexgalhardo.github.io/vukem/docs/digging-deeper/localization\n\n"
 }
 
 // apiInstalled is the install:api handover. It spells out the ability
@@ -347,7 +347,7 @@ func apiInstalled() string {
 		"422, so a typo cannot widen a key. To add one: declare it in abilities.go, then\n" +
 		"gate its routes with auth.Ability(acc.API, apiv1.AbilityX) in routes/api.go --\n" +
 		"every key issued before it is refused.\n" +
-		"  https://vukem.dev/docs/security/api-tokens\n\n"
+		"  https://alexgalhardo.github.io/vukem/docs/security/api-tokens\n\n"
 }
 
 func parseProviders(list string) ([]string, error) {

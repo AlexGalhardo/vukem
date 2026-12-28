@@ -1,6 +1,6 @@
 # Documentation site
 
-The public "how to use Vukem" website lives in [`site/`](../site) and is deployed to **<https://vukem.dev>**. Its layout and DX are inspired by the [Resend docs](https://resend.com/docs/introduction); its information architecture follows the Laravel and AdonisJS v7 docs.
+The public "how to use Vukem" website lives in [`site/`](../site) and is deployed to **<https://alexgalhardo.github.io/vukem>**. Its layout and DX are inspired by the [Resend docs](https://resend.com/docs/introduction); its information architecture follows the Laravel and AdonisJS v7 docs.
 
 ## Decision
 
@@ -23,7 +23,7 @@ The public "how to use Vukem" website lives in [`site/`](../site) and is deploye
 | Navigation | Left sidebar grouped by category, right "On this page" table of contents, previous/next links, "Edit on GitHub" link |
 | Changelog | `/changelog` renders the repository `CHANGELOG.md` at build time as plain Markdown (braces stay literal), linked from the header; every item links to its commit (`.config/cliff.toml` template) |
 | Agents | `llms.txt` and `llms-full.txt` generated from the MDX content; every current page also has a Markdown twin at `/docs/<slug>.md` (`src/pages/docs/[...slug].md.ts`) |
-| Hosting | GitHub Pages from the Astro static build (`site/out`). Production is `vukem.dev`. The Site workflow builds every pull request and publishes every push to `main` |
+| Hosting | GitHub Pages from the Astro static build (`site/out`). Production is `alexgalhardo.github.io/vukem`: `site.url` in `site/lib/site.ts` sets the address, and its path is the Astro base. The Site workflow builds every pull request and publishes every push to `main` |
 
 ## Layout (Resend-inspired)
 
@@ -83,4 +83,4 @@ Repo tasks: `task site:dev`, `task site:build` (part of `task ci:full`).
 
 - Editing content: change or add `site/content/docs/<category>/<page>.mdx`, then register the page in `site/content/navigation.ts`. Edit only the current docs; snapshots under `site/content/versions/` are frozen.
 - **Update cadence:** the site is updated at the end of each phase (Prototype, ALPHA, BETA) — a release cannot be tagged until `task site:build` passes and the pages for the phase's features exist.
-- Deploy: a push to `main` that changes `site/**`, `CHANGELOG.md` or `.github/workflows/site.yml` publishes `site/out` to GitHub Pages (`.github/workflows/site.yml`). `site/public/CNAME` sets the custom domain. DNS for the apex is four `A` records (`185.199.108.153`, `185.199.109.153`, `185.199.110.153`, `185.199.111.153`) and four `AAAA` records (`2606:50c0:8000::153`, `2606:50c0:8001::153`, `2606:50c0:8002::153`, `2606:50c0:8003::153`); `www` is a `CNAME` to `alexgalhardo.github.io`. Pull requests build and do not deploy. Live at <https://vukem.dev>.
+- Deploy: a push to `main` that changes `site/**`, `CHANGELOG.md` or `.github/workflows/site.yml` publishes `site/out` to GitHub Pages (`.github/workflows/site.yml`). The site has no custom domain for now. To put one back: set `site.url` in `site/lib/site.ts`, set the domain in the repository's Pages settings (the workflow deploy ignores a `CNAME` file), and give the apex four `A` records (`185.199.108.153`, `185.199.109.153`, `185.199.110.153`, `185.199.111.153`) and four `AAAA` records (`2606:50c0:8000::153`, `2606:50c0:8001::153`, `2606:50c0:8002::153`, `2606:50c0:8003::153`). Without the `A` records the site does not open on IPv4-only networks. GitHub then redirects the `github.io` address to the domain, so links to either keep working. Pull requests build and do not deploy. Live at <https://alexgalhardo.github.io/vukem>.
