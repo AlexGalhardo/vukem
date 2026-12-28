@@ -611,8 +611,8 @@ type Country struct {
 ```sql
 SELECT "id", "user_id", "title", "deleted_at", vukem_parent
 FROM "posts" INNER JOIN (
-	SELECT "country_id" AS vukem_parent, "id" AS vukem_child
-	FROM "users" WHERE "country_id" IN ($1, $2) AND "deleted_at" IS NULL
+  SELECT "country_id" AS vukem_parent, "id" AS vukem_child
+  FROM "users" WHERE "country_id" IN ($1, $2) AND "deleted_at" IS NULL
 ) AS vukem_link ON vukem_link.vukem_child = "posts"."user_id"
 WHERE "deleted_at" IS NULL ORDER BY "id"
 ```
@@ -645,9 +645,9 @@ posts, err := orm.QueryOf[Post](db).
 
 ```sql
 SELECT "id", "post_id", "body", "created_at" FROM (
-	SELECT "id", "post_id", "body", "created_at",
-		ROW_NUMBER() OVER (PARTITION BY "post_id" ORDER BY "created_at" DESC, "id") AS vukem_row
-	FROM "comments" WHERE "post_id" IN ($1, $2)
+  SELECT "id", "post_id", "body", "created_at",
+    ROW_NUMBER() OVER (PARTITION BY "post_id" ORDER BY "created_at" DESC, "id") AS vukem_row
+  FROM "comments" WHERE "post_id" IN ($1, $2)
 ) AS vukem_ranked WHERE vukem_row <= 3 ORDER BY vukem_row
 ```
 
