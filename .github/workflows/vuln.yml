@@ -37,6 +37,7 @@ jobs:
           - contrib/stripe
           - contrib/telegram
           - contrib/studio
+          - contrib/workflow
           - examples/api
           - examples/blog
           - examples/saas
