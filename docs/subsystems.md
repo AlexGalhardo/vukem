@@ -469,6 +469,23 @@ err = q.Dispatch(ctx, SendInvoice{OrderID: 1}, queue.Unique("order-1")) // no-op
 - **Testing:** pass `vukem.WithQueueDriver(fake)` with `fake := queue.NewFake()`; `queue.Dispatched[jobs.SendInvoice](fake)` returns the dispatched jobs, and `q.Work(ctx, queue.WorkOptions{StopWhenEmpty: true})` runs them when the test wants to.
 - Inspired by River (typed workers, transactional enqueue) and goqite (SQLite).
 
+## Durable workflows (`contrib/workflow`, experimental)
+
+Separate module `github.com/AlexGalhardo/vukem/contrib/workflow` built on `queue` and `database` (core never imports it). Flows that span hours or days (send welcome, sleep 72h, wait for approval, send follow-up) run as plain Go code:
+
+```go
+eng, err := workflow.New(db, q, workflow.Options{})
+err = eng.CreateTables(ctx) // or register workflow.Migrations(opts)
+err = eng.Register(workflow.Define[Onboard]())
+id, err := eng.Start(ctx, Onboard{UserID: 42})
+```
+
+- **Replay and step persistence.** `run.Do(name, fn)` and `workflow.Step[T](run, name, fn)` commit each completed step to `workflow_steps` (JSON output); on crash, retry, sleep wake or restart, completed steps return their stored output without re-running. Steps execute at least once if a crash occurs between an external side effect and commit — pass `run.IdempotencyKey(stepName)` to external APIs.
+- **Durable sleep and typed resume tokens.** `run.Sleep(name, d)` parks the run in `StatusSleeping` and schedules a delayed advance job without holding a worker. `workflow.Wait[T](run, name, workflow.WaitOptions{Timeout, OnToken})` generates a cryptographically random, single-use resume token (`<waitID>.<secret>`), stores only the SHA-256 hash of `secret` in `workflow_waits`, and pauses until `workflow.Resume[T](ctx, eng, token, payload)` verifies the hash in constant time (`crypto/subtle.ConstantTimeCompare`), consumes the token atomically and re-enqueues the run (or `Timeout` elapses with `workflow.ErrWaitTimeout`). Raw tokens are never stored, logged or echoed in errors.
+- **Exclusive leases and recovery.** Advancing a run claims a time-bounded `lease_owner` on `workflow_runs` (`Options.LeaseTTL`, default 5m), so two workers never advance one run concurrently; every step commit verifies `lease_owner` (`ErrLeaseLost`). `eng.RecoverStalled(ctx)` re-queues expired leases, overdue sleeps and timed-out waits.
+- **Determinism rules.** Repeating a step name (`ErrDuplicateStepName`), changing the order, name or kind of recorded steps, or returning early before recorded history (`ErrStepMismatch`, both wrapping `ErrNonDeterministic`) fails the run permanently without corrupting its history.
+- **Lifecycle.** `StartTx`/`StartNamedTx` tie workflow creation to a database transaction; `Cancel(ctx, id)` marks the run cancelled, invalidates open resume tokens and cancels any in-process attempt; `Inspect`, `List` and `Prune` inspect and clean up runs. Parallel steps and inboxes are out of scope in the first version.
+
 ## Scheduler
 
 ```go

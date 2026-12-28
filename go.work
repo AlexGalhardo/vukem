@@ -12,6 +12,7 @@ use (
 	./contrib/stripe
 	./contrib/telegram
 	./contrib/studio
+	./contrib/workflow
 	./drivers/mongo
 	./drivers/mysql
 	./drivers/otel

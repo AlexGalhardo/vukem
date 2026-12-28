@@ -75,7 +75,8 @@ vukem/                            module github.com/AlexGalhardo/vukem
 │   ├── imaging/                  module …/contrib/imaging (thumbnails from storage.Disk: bounded decode, EXIF orientation)
 │   ├── qrcode/                   module …/contrib/qrcode (PNG and SVG QR codes, rsc.io/qr)
 │   ├── stripe/                   module …/contrib/stripe (Stripe API + webhooks, stdlib)
-│   └── studio/                   module …/contrib/studio (experimental database browser behind `vukem studio`: SQL, MongoDB, Redis; a React interface built into `ui/` and embedded, no JavaScript toolchain at install time)
+│   ├── studio/                   module …/contrib/studio (experimental database browser behind `vukem studio`: SQL, MongoDB, Redis; a React interface built into `ui/` and embedded, no JavaScript toolchain at install time)
+│   └── workflow/                 module …/contrib/workflow (experimental durable multi-step workflows on `queue` and `database`)
 ├── internal/cli/starter/         app skeletons embedded by `vukem new`
 ├── docs/
 └── go.work                       local development; nested-module CI jobs run with GOWORK=off
@@ -113,6 +114,7 @@ Package names are short, lowercase, singular and never `util`/`common`/`helpers`
 | `github.com/quic-go/quic-go` `v0.64.1` | `contrib/http3` | HTTP/3 and QUIC: the stdlib has no HTTP/3 server and `golang.org/x/net/quic` is not yet covered by the Go security policy (checked 2026-10-29); owner approval in VF-057 |
 | `golang.org/x/image` | `contrib/imaging` | WebP decoding and high-quality scaling (`draw.CatmullRom`) for thumbnails; the stdlib has neither. Neither has a WebP encoder, so thumbnails are JPEG or PNG (byte-identical for one Go toolchain, `TestThumbnailIsDeterministic`) |
 | `rsc.io/qr` `v0.2.0` | `contrib/qrcode` | QR codes. The stdlib has no QR encoder; Reed-Solomon is not implemented in this repo. SVG is drawn here from `Code.Black`. The module does not import vukem |
+| none (stdlib + core `queue`, `database`, `schema`) | `contrib/workflow` | Experimental durable workflows with persisted step replay, sleeps, single-use resume tokens and lease recovery |
 | `github.com/go-chi/chi/v5`, `github.com/labstack/echo/v5` | `internal/bench` (bench only) | Comparative benchmarks ([performance.md](performance.md)); never imported by core or drivers |
 
 `drivers/s3` adds no dependency: it signs requests with its own Signature Version 4 implementation, checked against the AWS test suite.

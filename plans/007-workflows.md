@@ -1,6 +1,6 @@
 # 007: Durable workflows (`contrib/workflow`)
 
-- **Status:** todo
+- **Status:** done
 - **Track:** Queue
 - **Effort:** L
 - **Depends on:** 001, 004
@@ -38,3 +38,12 @@ func (o Onboard) Handle(run *workflow.Run) error {
 ## Risk
 
 The largest item and the easiest to get wrong. It stays experimental in the docs until an app uses it.
+
+## Result
+
+- Added separate module `github.com/AlexGalhardo/vukem/contrib/workflow` (added to `go.work` and `Taskfile.yml`, zero new external dependencies, core does not import it).
+- Implemented `Engine` (`New`, `CreateTables`, `Migrations`, `Register`, `SetClock`, `Start`, `StartTx`, `StartNamed`, `StartNamedTx`, `Cancel`, `Inspect`, `List`, `RecoverStalled`, `Prune`), `Define[W]` and `Handle[In]`, and execution primitives `Run.Do`, `Step[T]`, `Run.Sleep`, `Wait[T]`/`Resume[T]`, `Run.IdempotencyKey`.
+- Three SQL tables (`workflow_runs`, `workflow_steps`, `workflow_waits`) across SQLite, PostgreSQL and MySQL; exclusive per-run leases (`lease_owner`, `lease_until`) prevent concurrent advancement and reject stale commits with `ErrLeaseLost`.
+- Replay enforces non-empty unique step names (`ErrInvalidStepName`, `ErrDuplicateStepName`) and exact `(seq, name, kind)` / history length matching (`ErrStepMismatch`, wrapping `ErrNonDeterministic`) without corrupting history.
+- Resume tokens use `<waitID>.<32-byte crypto/rand>` stored only as SHA-256 of the secret, compared with `crypto/subtle.ConstantTimeCompare`, consumed atomically (single-use), invalidated on cancel/timeout and scrubbed from errors/logs.
+- Marked experimental in package godoc, `docs/subsystems.md` and `site/content/docs/digging-deeper/workflows.mdx`. Executed on SQLite; PostgreSQL and MySQL DDL verified via `schema.Record`.
