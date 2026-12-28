@@ -501,6 +501,18 @@ err = task.Each(ctx, files, 4, convert)                      // Map without resu
 
 This is for work the caller waits for. See [Queue](#queue) for work it does not wait for.
 
+## Ticks
+
+```go
+vukem.WithRunner("flush-views", vukem.Tick(10*time.Second, flushViews, vukem.TickOnStop()))
+```
+
+- `vukem.Tick(every, fn, opts...)` returns an ordinary `vukem.Runner` for work of one process, such as writing a `cache.Buffer`. Work that only one server must do belongs to the [scheduler](#scheduler).
+- The first call comes `every` after the start and the interval counts from the end of each call, so calls never overlap. `TickJitter(d)` adds a random delay below `d` to each interval.
+- An error or a panic is logged (`tick failed`, with the runner name) and the next call still happens. A non-positive interval, a nil `fn` or a negative jitter panics at declaration.
+- `TickOnStop` calls `fn` once more at shutdown. `Run` makes that call through the optional `vukem.AfterStopper` interface: after every runner returned (the HTTP server has drained) and before the `OnShutdown` hooks and providers, so the database is still open. Its context is not cancelled and ends with `SHUTDOWN_TIMEOUT`, which the hooks share; its error is part of `Run`'s. A periodic call still running at that point is never overlapped: the final one is skipped and reported.
+- Ticks run with `serve` (`App.Run`), not in `queue:work`, `schedule:work` or other commands. What async event listeners do after the runners stopped is not seen by the final call.
+
 ## Redis
 
 `go get github.com/AlexGalhardo/vukem/drivers/redis` (go-redis v9; works with Redis 7+ and Valkey 8+, both run in CI).

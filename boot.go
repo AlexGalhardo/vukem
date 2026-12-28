@@ -1,12 +1,17 @@
 package vukem
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"math/rand/v2"
 	"slices"
+	"time"
 
 	"github.com/AlexGalhardo/vukem/router"
+	"github.com/AlexGalhardo/vukem/task"
 )
 
 // Boot runs every provider's Boot hook once, in order, then the
@@ -227,4 +232,136 @@ func (f RunnerFunc) Run(ctx context.Context) error { return f(ctx) }
 type namedRunner struct {
 	name   string
 	runner Runner
+}
+
+// AfterStopper is a [Runner] with work left once every runner has returned.
+// [App.Run] calls AfterStop after the runners stop (the HTTP server has
+// drained) and before the OnShutdown hooks and the providers, so the
+// database is still open. ctx is not cancelled and ends with
+// SHUTDOWN_TIMEOUT, which the hooks share; a call that outlives it is left
+// behind. The runners are called concurrently, and their errors are part of
+// Run's error.
+type AfterStopper interface {
+	Runner
+	AfterStop(ctx context.Context) error
+}
+
+// TickOption configures [Tick].
+type TickOption func(*tickRunner)
+
+// TickOnStop runs the function once more when the app stops, after the
+// other runners (see [AfterStopper]), so what they did last is not lost.
+func TickOnStop() TickOption {
+	return func(t *tickRunner) { t.onStop = true }
+}
+
+// TickJitter adds a random delay in [0, d) to each interval, so servers
+// that started together spread their runs. It panics when d is negative.
+func TickJitter(d time.Duration) TickOption {
+	if d < 0 {
+		panic(fmt.Sprintf("vukem: TickJitter(%s) must not be negative", d))
+	}
+
+	return func(t *tickRunner) { t.jitter = d }
+}
+
+// Tick returns a [Runner] that calls fn again and again, for work of this
+// process, such as flushing a [cache.Buffer]:
+//
+//	vukem.WithRunner("flush-views", vukem.Tick(10*time.Second, flushViews, vukem.TickOnStop()))
+//
+// The first call comes every after the start, and the interval then counts
+// from the end of each call, so calls never overlap. An error or a panic is
+// logged and the next call still happens. fn gets the runner's context,
+// which is cancelled when the app stops.
+//
+// The ticks of an app run with [App.Run] (serve). Commands such as
+// queue:work do not start them. For work that only one server must do, use
+// [WithSchedule]. Tick panics on an interval below or equal to zero and on a
+// nil fn.
+func Tick(every time.Duration, fn func(ctx context.Context) error, opts ...TickOption) Runner {
+	if every <= 0 || fn == nil {
+		panic(fmt.Sprintf("vukem: Tick(%s) needs a positive interval and a function", every))
+	}
+
+	t := &tickRunner{every: every, fn: fn, busy: make(chan struct{}, 1)}
+	for _, opt := range opts {
+		opt(t)
+	}
+
+	return t
+}
+
+type tickRunner struct {
+	every  time.Duration
+	jitter time.Duration
+	onStop bool
+	fn     func(ctx context.Context) error
+	// log is set by App.Run before the runners start.
+	log *slog.Logger
+	// busy is held while fn runs: the final run never overlaps a periodic
+	// one that outlived the shutdown.
+	busy chan struct{}
+}
+
+// Run implements Runner.
+func (t *tickRunner) Run(ctx context.Context) error {
+	timer := time.NewTimer(t.delay())
+	defer timer.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-timer.C:
+		}
+
+		if ctx.Err() != nil {
+			return nil
+		}
+
+		t.tick(ctx)
+		timer.Reset(t.delay())
+	}
+}
+
+// tick makes one periodic call and logs its failure.
+func (t *tickRunner) tick(ctx context.Context) {
+	t.busy <- struct{}{}
+	defer func() { <-t.busy }()
+
+	err := task.Run(ctx, t.fn) // a panic becomes an error with its stack
+	// A call cut short by the shutdown is not a failure.
+	if err != nil && (ctx.Err() == nil || !errors.Is(err, context.Canceled)) {
+		t.logger().ErrorContext(ctx, "tick failed", "err", err)
+	}
+}
+
+// AfterStop implements AfterStopper: the final run of TickOnStop.
+func (t *tickRunner) AfterStop(ctx context.Context) error {
+	if !t.onStop {
+		return nil
+	}
+
+	select {
+	case t.busy <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("final tick not run, the previous one is still running: %w", ctx.Err())
+	}
+
+	defer func() { <-t.busy }()
+
+	return task.Run(ctx, t.fn)
+}
+
+func (t *tickRunner) delay() time.Duration {
+	if t.jitter == 0 {
+		return t.every
+	}
+
+	return t.every + rand.N(t.jitter) //nolint:gosec // jitter, not a secret
+}
+
+func (t *tickRunner) logger() *slog.Logger {
+	return cmp.Or(t.log, slog.Default())
 }
