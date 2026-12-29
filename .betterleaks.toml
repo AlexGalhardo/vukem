@@ -25,7 +25,7 @@ description = "well-known placeholder passwords in tests and docs"
 regexTarget = "secret"
 regexes = [
 	'''^correct horse''',
-	'''^(hunter2|s3cret|secret|password|pass|pw|test|guess|wrong|short|app|vukem|lumek|not used)$''',
+	'''^(hunter2|s3cret|secret|password|pass|pw|test|guess|wrong|other|short|app|vukem|lumek|not used)$''',
 	'''^p%40ss$''',
 	'''^CHANGEME$''',
 	'''^(longenough|a very long one)$''',

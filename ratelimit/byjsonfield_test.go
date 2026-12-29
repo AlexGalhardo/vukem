@@ -67,7 +67,7 @@ func TestByJSONFieldSharesBucketAcrossIPs(t *testing.T) {
 	}
 
 	first := `{"email":"Alice@Example.com","password":"secret"}`
-	second := `{"email":"  alice@example.com  ","password":"other"}`
+	second := `{"email":"  alice@example.com  ","password":"wrong"}`
 	third := `{"email":"ALICE@example.com","password":"guess"}`
 
 	if rec := send("198.51.100.1", first); rec.Code != http.StatusNoContent {
