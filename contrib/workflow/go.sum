@@ -1,5 +1,5 @@
-github.com/AlexGalhardo/vukem v0.49.1-0.20261228193756-004aafa544ca h1:gk1NeQQlT6Yz1jup4OKox+/tRg+PZ3VpFa6dOkMzkT0=
-github.com/AlexGalhardo/vukem v0.49.1-0.20261228193756-004aafa544ca/go.mod h1:uMQ9ApRTPMzIutNTnvdW2mR5rHFtA3PJxFZV/IpAmw0=
+github.com/AlexGalhardo/vukem v0.50.0 h1:L/DeIWwYUf9wTMxV3NchF5LHluvpGTXMf1+JPih4JOk=
+github.com/AlexGalhardo/vukem v0.50.0/go.mod h1:uMQ9ApRTPMzIutNTnvdW2mR5rHFtA3PJxFZV/IpAmw0=
 github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=
 github.com/dustin/go-humanize v1.1.0/go.mod h1:hc1CvRkJMsgxqjmjMQF3QNRAZBwY8AXBAzKYoSX9sFI=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=

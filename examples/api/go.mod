@@ -2,7 +2,7 @@ module github.com/AlexGalhardo/vukem/examples/api
 
 go 1.27.5
 
-require github.com/AlexGalhardo/vukem v0.48.0
+require github.com/AlexGalhardo/vukem v0.50.0
 
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
