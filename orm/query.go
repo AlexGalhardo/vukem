@@ -374,20 +374,35 @@ func joinConds(conds []cond) (string, []any) {
 	return b.String(), args
 }
 
-// OrderBy adds an ORDER BY column (validated) and direction.
+// normalizeDirection canonicalizes Asc/Desc case-insensitively and rejects all
+// other values so SQL ordering stays strictly allowlisted.
+func normalizeDirection(dir Direction) (Direction, bool) {
+	switch strings.ToUpper(string(dir)) {
+	case string(Asc):
+		return Asc, true
+	case string(Desc):
+		return Desc, true
+	default:
+		return "", false
+	}
+}
+
+// OrderBy adds an ORDER BY column (validated) and direction. Both orm.Asc /
+// orm.Desc and case-insensitive "asc" / "desc" literals are accepted.
 func (q Query[T]) OrderBy(colName string, dir Direction) Query[T] {
 	col, err := q.column(colName)
 	if err != nil {
 		return q.fail(err)
 	}
 
-	if dir != Asc && dir != Desc {
-		return q.fail(fmt.Errorf("orm: invalid direction %q", dir))
+	norm, ok := normalizeDirection(dir)
+	if !ok {
+		return q.fail(fmt.Errorf("orm: invalid direction %q (want orm.Asc or orm.Desc)", dir))
 	}
 
 	q = q.clone()
-	q.orders = append(q.orders, q.tok(col)+" "+string(dir))
-	q.keys = append(q.keys, orderKey{col, dir})
+	q.orders = append(q.orders, q.tok(col)+" "+string(norm))
+	q.keys = append(q.keys, orderKey{col, norm})
 
 	return q
 }
