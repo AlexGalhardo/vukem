@@ -200,8 +200,8 @@ func (m *Migrator) ph(n int) string { return m.db.Dialect().Placeholder(n) }
 // Up runs every pending migration in one new batch, each in its own
 // transaction (unless NoTransaction). It returns the IDs that ran.
 //
-// Up, Rollback, Reset and Fresh hold a lock for the whole run, so two
-// processes migrating at once (a rolling deploy) run one after the other
+// Up, Rollback, RollbackTo, Reset and Fresh hold a lock for the whole run, so
+// two processes migrating at once (a rolling deploy) run one after the other
 // and the second finds nothing pending: a PostgreSQL advisory lock or a
 // MySQL GET_LOCK, keyed by the migrations table. They wait for it until
 // ctx is done, and fail without migrating when it cannot be taken. SQLite
@@ -448,19 +448,7 @@ func (m *Migrator) rollback(ctx context.Context, steps int) ([]string, error) {
 		return nil, err
 	}
 
-	var ids []string
-	for id := range done {
-		ids = append(ids, id)
-	}
-
-	slices.SortFunc(ids, func(a, b string) int {
-		if c := cmp.Compare(done[b].batch, done[a].batch); c != 0 {
-			return c
-		}
-
-		return cmp.Compare(b, a)
-	})
-
+	ids := rollbackOrder(done)
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -481,6 +469,42 @@ func (m *Migrator) rollback(ctx context.Context, steps int) ([]string, error) {
 	return m.revert(ctx, targets)
 }
 
+// RollbackTo reverts applied migrations in reverse order until name has been
+// reverted, stopping right after name. It returns the IDs that were reverted,
+// newest first. If name is not currently applied, nothing is reverted and an
+// error is returned (wrapping [ErrUnknownMigration] when name is not in the
+// migrator).
+func (m *Migrator) RollbackTo(ctx context.Context, name string) ([]string, error) {
+	var out []string
+
+	err := m.locked(ctx, func() (err error) {
+		out, err = m.rollbackTo(ctx, name)
+		return err
+	})
+
+	return out, err
+}
+
+func (m *Migrator) rollbackTo(ctx context.Context, name string) ([]string, error) {
+	done, err := m.applied(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	if _, ok := done[name]; !ok {
+		if !slices.ContainsFunc(m.migrations, func(mig Migration) bool { return mig.ID == name }) {
+			return nil, fmt.Errorf("%w %q", ErrUnknownMigration, name)
+		}
+
+		return nil, fmt.Errorf("schema: migration %q is not applied", name)
+	}
+
+	ids := rollbackOrder(done)
+	idx := slices.Index(ids, name)
+
+	return m.revert(ctx, ids[:idx+1])
+}
+
 // Reset reverts every applied migration.
 func (m *Migrator) Reset(ctx context.Context) ([]string, error) {
 	var out []string
@@ -499,7 +523,11 @@ func (m *Migrator) reset(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 
-	var ids []string
+	return m.revert(ctx, rollbackOrder(done))
+}
+
+func rollbackOrder(done map[string]applied) []string {
+	ids := make([]string, 0, len(done))
 	for id := range done {
 		ids = append(ids, id)
 	}
@@ -512,7 +540,7 @@ func (m *Migrator) reset(ctx context.Context) ([]string, error) {
 		return cmp.Compare(b, a)
 	})
 
-	return m.revert(ctx, ids)
+	return ids
 }
 
 func (m *Migrator) revert(ctx context.Context, ids []string) ([]string, error) {
