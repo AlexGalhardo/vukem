@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 
@@ -55,13 +56,18 @@ func (q Query[T]) CursorPaginate(
 		return CursorPage[T]{}, errors.New("orm: CursorPaginate does not support joins or grouping")
 	}
 
+	normDir, ok := normalizeDirection(dir)
+	if !ok {
+		return CursorPage[T]{}, fmt.Errorf("orm: invalid direction %q (want orm.Asc or orm.Desc)", dir)
+	}
+
 	perPage = q.perPage(perPage)
 
 	keys := q.keys
 	for _, k := range q.m.keys {
 		if !keysHave(keys, k) {
-			keys = append(keys, orderKey{k, dir})
-			q = q.OrderBy(k, dir)
+			keys = append(keys, orderKey{k, normDir})
+			q = q.OrderBy(k, normDir)
 		}
 	}
 
