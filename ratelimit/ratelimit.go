@@ -13,9 +13,12 @@
 package ratelimit
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"io"
 	"math"
 	"net/http"
 	"net/netip"
@@ -308,6 +311,91 @@ func ByUser(guard string) KeyFunc {
 
 		return ByIP(r)
 	}
+}
+
+// defaultJSONPeek is the maximum number of JSON body bytes [ByJSONField]
+// reads when maxPeek <= 0.
+const defaultJSONPeek int64 = 16 << 10
+
+// peekedBody replays bytes already read from a request body while
+// forwarding further reads and Close to the original body.
+type peekedBody struct {
+	io.Reader
+	io.Closer
+}
+
+// ByJSONField keys requests by a top-level string field of a JSON object
+// body (such as "email" on a JSON login or token route), falling back to
+// [ByIP] when the request is not JSON, the body cannot be decoded within
+// maxPeek bytes, or the field is missing, not a string, or empty.
+//
+// It peeks at most maxPeek bytes from r.Body (16 KiB when maxPeek <= 0)
+// and restores the full body (including unread bytes past maxPeek and the
+// original Close) so downstream handlers and body-size guards see the
+// unmodified stream. When normalize is non-nil it transforms the extracted
+// value before keying (for example strings.ToLower and strings.TrimSpace);
+// an empty result falls back to [ByIP].
+func ByJSONField(field string, maxPeek int64, normalize func(string) string) KeyFunc {
+	if field == "" {
+		return ByIP
+	}
+
+	if maxPeek <= 0 {
+		maxPeek = defaultJSONPeek
+	}
+
+	return func(r *http.Request) string {
+		if r.Body == nil || r.Body == http.NoBody || !web.IsJSONMediaType(r.Header.Get("Content-Type")) {
+			return ByIP(r)
+		}
+
+		orig := r.Body
+		buf, err := io.ReadAll(io.LimitReader(orig, maxPeek))
+		r.Body = &peekedBody{Reader: io.MultiReader(bytes.NewReader(buf), orig), Closer: orig}
+
+		if err != nil || len(buf) == 0 {
+			return ByIP(r)
+		}
+
+		val, ok := extractJSONStringField(buf, field)
+		if !ok {
+			return ByIP(r)
+		}
+
+		if normalize != nil {
+			val = normalize(val)
+		}
+
+		if val == "" {
+			return ByIP(r)
+		}
+
+		return "json:" + field + ":" + val
+	}
+}
+
+func extractJSONStringField(buf []byte, field string) (string, bool) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(buf, &obj); err != nil {
+		return "", false
+	}
+
+	raw, ok := obj[field]
+	if !ok {
+		return "", false
+	}
+
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '"' {
+		return "", false
+	}
+
+	var val string
+	if err := json.Unmarshal(trimmed, &val); err != nil || val == "" {
+		return "", false
+	}
+
+	return val, true
 }
 
 // Middleware limits requests with l, keyed by key (ByIP when nil). It
