@@ -1,10 +1,13 @@
 package vukemtest_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -20,6 +23,7 @@ import (
 	"github.com/AlexGalhardo/vukem/orm"
 	"github.com/AlexGalhardo/vukem/router"
 	"github.com/AlexGalhardo/vukem/schema"
+	"github.com/AlexGalhardo/vukem/storage"
 	"github.com/AlexGalhardo/vukem/vukemtest"
 	"github.com/AlexGalhardo/vukem/web"
 	"github.com/AlexGalhardo/vukem/z"
@@ -652,5 +656,60 @@ func TestExplicitEnvBeatsAppEnvDefault(t *testing.T) {
 	app, err := vukemtest.Build(t, withDefault, vukemtest.Options{Env: map[string]string{"SESSION_DRIVER": "cookie"}})
 	if err != nil || app == nil {
 		t.Fatalf("Build = %v, want the explicit cookie driver to win over the app default", err)
+	}
+}
+
+func TestDefaultStorageDirUsesTempDir(t *testing.T) {
+	t.Parallel()
+
+	withStorage := func(opts ...vukem.Option) (*vukem.App, error) {
+		return build(append(opts,
+			vukem.WithEnvDefaults(map[string]string{"STORAGE_DIR": "storage"}),
+			vukem.WithRoutes(func(_ *router.Router, app *vukem.App) error {
+				disk, err := storage.NewLocal(app.Source.Get("STORAGE_DIR"), "")
+				if err != nil {
+					return err
+				}
+
+				app.OnShutdown(func(context.Context) error { return disk.Close() })
+
+				return storage.PutBytes(context.Background(), disk, "probe.txt", []byte("ok"))
+			}),
+		)...)
+	}
+
+	a := vukemtest.New(t, withStorage)
+	b := vukemtest.New(t, withStorage)
+
+	dirA := a.Source.Get("STORAGE_DIR")
+	dirB := b.Source.Get("STORAGE_DIR")
+
+	if !filepath.IsAbs(dirA) || dirA == "storage" {
+		t.Fatalf("STORAGE_DIR = %q, want an absolute temp directory", dirA)
+	}
+
+	if dirA == dirB {
+		t.Errorf("two test apps share STORAGE_DIR %q, want isolated temp directories", dirA)
+	}
+
+	if _, err := os.Stat(filepath.Join(dirA, "probe.txt")); err != nil {
+		t.Errorf("Stat(probe.txt in STORAGE_DIR) = %v, want file written inside temp dir", err)
+	}
+
+	if uploads := a.Source.Get("UPLOADS_DIR"); !filepath.IsAbs(uploads) {
+		t.Errorf("UPLOADS_DIR = %q, want an absolute temp directory", uploads)
+	}
+
+	custom := filepath.Join(t.TempDir(), "custom-storage")
+	explicit := vukemtest.New(t, withStorage, vukemtest.Options{
+		Env: map[string]string{"STORAGE_DIR": custom},
+	})
+
+	if got := explicit.Source.Get("STORAGE_DIR"); got != custom {
+		t.Errorf("explicit STORAGE_DIR = %q, want %q", got, custom)
+	}
+
+	if _, err := os.Stat(filepath.Join(custom, "probe.txt")); err != nil {
+		t.Errorf("Stat(probe.txt in explicit STORAGE_DIR) = %v, want file in custom dir", err)
 	}
 }

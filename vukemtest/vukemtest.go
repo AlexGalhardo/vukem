@@ -68,9 +68,10 @@ var nonWord = regexp.MustCompile(`\W+`)
 
 // New builds the app with build (usually bootstrap.New) in the test
 // environment: APP_ENV=test, a random APP_KEY, a private in-memory SQLite
-// database, no HTTP listener. Registered migrations run, and the app shuts
-// down in t.Cleanup. Any build, boot or migration error fails the test; use
-// [Build] to assert on it instead.
+// database, MAIL_MAILER=array, temporary STORAGE_DIR and UPLOADS_DIR
+// directories, and no HTTP listener. Registered migrations run, and the app
+// shuts down in t.Cleanup. Any build, boot or migration error fails the
+// test; use [Build] to assert on it instead.
 func New(tb testing.TB, build vukem.BuildFunc, opts ...Options) *App {
 	tb.Helper()
 
@@ -105,6 +106,18 @@ func Build(tb testing.TB, build vukem.BuildFunc, opts ...Options) (*App, error) 
 		"MAIL_MAILER": "array",
 	}
 	maps.Copy(env, o.Env)
+
+	// Isolate local storage paths to test-owned temp directories so tests
+	// never pollute the working directory or fail on read-only mounts.
+	// Allocated before registering app.Shutdown so Shutdown closes any
+	// os.Root handles before TempDir cleanup removes the directories.
+	if _, ok := env["STORAGE_DIR"]; !ok {
+		env["STORAGE_DIR"] = tb.TempDir()
+	}
+
+	if _, ok := env["UPLOADS_DIR"]; !ok {
+		env["UPLOADS_DIR"] = tb.TempDir()
+	}
 
 	// A default, not a value: a default the app sets with WithEnvDefaults
 	// replaces it, and an explicit Options.Env entry beats both.
