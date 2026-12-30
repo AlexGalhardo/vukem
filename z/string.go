@@ -275,11 +275,13 @@ func (s StringSchema) URL() StringSchema {
 }
 
 var (
-	uuidRe     = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-	ulidRe     = regexp.MustCompile(`^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$`)
-	numericRe  = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
-	alphaRe    = regexp.MustCompile(`^\p{L}+$`)
-	alphanumRe = regexp.MustCompile(`^[\p{L}\p{N}]+$`)
+	uuidRe       = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	ulidRe       = regexp.MustCompile(`^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$`)
+	numericRe    = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
+	alphaRe      = regexp.MustCompile(`^\p{L}+$`)
+	alphanumRe   = regexp.MustCompile(`^[\p{L}\p{N}]+$`)
+	asciiAlnumRe = regexp.MustCompile(`^[A-Za-z0-9]+$`)
+	noSpacesRe   = regexp.MustCompile(`^\S+$`)
 )
 
 // UUID requires a UUID in canonical form.
@@ -300,6 +302,66 @@ func (s StringSchema) Alpha() StringSchema {
 // Alphanum requires letters and digits only.
 func (s StringSchema) Alphanum() StringSchema {
 	return s.kw("pattern", alphanumRe.String()).format("string.alphanum", alphanumRe.MatchString, nil)
+}
+
+// ASCIIAlnum requires ASCII letters (A-Z, a-z) and ASCII digits (0-9) only.
+func (s StringSchema) ASCIIAlnum() StringSchema {
+	return s.kw("pattern", asciiAlnumRe.String()).format("string.ascii_alnum", asciiAlnumRe.MatchString, nil)
+}
+
+// NoSpaces rejects strings containing any Unicode whitespace character.
+func (s StringSchema) NoSpaces() StringSchema {
+	return s.kw("pattern", noSpacesRe.String()).format("string.no_spaces", func(v string) bool {
+		return v != "" && !strings.ContainsFunc(v, unicode.IsSpace)
+	}, nil)
+}
+
+// Pattern requires a match of re and attaches message as the rule's custom
+// error text. It is shorthand for s.Regex(re).WithMessage(message).
+func (s StringSchema) Pattern(re *regexp.Regexp, message string) StringSchema {
+	return s.Regex(re).WithMessage(message)
+}
+
+// PasswordPolicy configures declarative password strength rules for
+// [StringSchema.PasswordPolicy]. Zero values omit the corresponding check.
+type PasswordPolicy struct {
+	Min    int
+	Max    int
+	Lower  bool
+	Upper  bool
+	Digit  bool
+	Symbol bool
+}
+
+// PasswordPolicy chains the length and character-class rules configured in p,
+// emitting structured i18n issue keys (too_small.string, too_big.string,
+// string.has_lower, string.has_upper, string.has_digit, string.has_symbol).
+func (s StringSchema) PasswordPolicy(p PasswordPolicy) StringSchema {
+	if p.Min > 0 {
+		s = s.Min(p.Min)
+	}
+
+	if p.Max > 0 {
+		s = s.Max(p.Max)
+	}
+
+	if p.Lower {
+		s = s.HasLower()
+	}
+
+	if p.Upper {
+		s = s.HasUpper()
+	}
+
+	if p.Digit {
+		s = s.HasDigit()
+	}
+
+	if p.Symbol {
+		s = s.HasSymbol()
+	}
+
+	return s
 }
 
 // Numeric requires a decimal number written as a string.

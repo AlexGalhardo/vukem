@@ -214,6 +214,8 @@ var defaultMessages = map[string]string{
 	"string.regex":        "The {field} field format is invalid.",
 	"string.alpha":        "The {field} field must only contain letters.",
 	"string.alphanum":     "The {field} field must only contain letters and numbers.",
+	"string.ascii_alnum":  "The {field} field must only contain ASCII letters and numbers.",
+	"string.no_spaces":    "The {field} field must not contain spaces.",
 	"string.numeric":      "The {field} field must be a number.",
 	"string.starts_with":  "The {field} field must start with {prefix}.",
 	"string.ends_with":    "The {field} field must end with {suffix}.",

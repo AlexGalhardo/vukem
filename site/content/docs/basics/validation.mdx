@@ -166,11 +166,12 @@ slug := base.ToLower().Regex(slugRe)
 | `Email()` | A bare address (`ann@example.com`); a display name (`Ann <ann@example.com>`) is rejected, and the domain must contain a dot | `invalid_string` (`string.email`) |
 | `URL()` | An absolute `http` or `https` URL with a host | `string.url` |
 | `UUID()`, `ULID()` | A canonical UUID, or a 26-character ULID | `string.uuid`, `string.ulid` |
-| `Alpha()`, `Alphanum()` | Letters only; letters and digits only (any language: `ção` passes) | `string.alpha`, `string.alphanum` |
+| `Alpha()`, `Alphanum()`, `ASCIIAlnum()` | Letters only; letters and digits only (any language: `ção` passes); ASCII `A-Z`, `a-z`, `0-9` only | `string.alpha`, `string.alphanum`, `string.ascii_alnum` |
+| `NoSpaces()` | Rejects any Unicode whitespace character | `string.no_spaces` |
 | `Numeric()` | A decimal number written as text: `-12`, `3.50` | `string.numeric` |
-| `Regex(re)` | Must match the [`*regexp.Regexp`](https://pkg.go.dev/regexp) | `string.regex` |
+| `Regex(re)`, `Pattern(re, msg)` | Must match the [`*regexp.Regexp`](https://pkg.go.dev/regexp) (`Pattern` attaches a custom message) | `string.regex` |
 | `StartsWith(s)`, `EndsWith(s)`, `Includes(s)` | Must start with, end with or contain `s` | `string.starts_with`, `string.ends_with`, `string.includes` |
-| `HasLower()`, `HasUpper()`, `HasDigit()`, `HasSymbol()` | At least one lowercase letter, uppercase letter, digit or punctuation/symbol character, by Unicode class (`ç` is lower, `٣` is a digit, `€` and `_` are symbols, a space is none). Chain them for a password policy; each failing rule adds its own issue | `string.has_lower`, `string.has_upper`, `string.has_digit`, `string.has_symbol` |
+| `HasLower()`, `HasUpper()`, `HasDigit()`, `HasSymbol()`, `PasswordPolicy(p)` | At least one lowercase letter, uppercase letter, digit or punctuation/symbol character, by Unicode class (`ç` is lower, `٣` is a digit, `€` and `_` are symbols, a space is none). Chain them or pass a `z.PasswordPolicy` struct; each failing rule adds its own issue | `string.has_lower`, `string.has_upper`, `string.has_digit`, `string.has_symbol` |
 | `OneOf(values...)` | Must equal one of the values (see also `Enum`) | `invalid_enum` |
 | `Trim()` | Removes spaces, tabs and newlines at both ends **before** the checks | — |
 | `ToLower()`, `ToUpper()` | Changes the case **before** the checks | — |
