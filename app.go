@@ -374,6 +374,9 @@ type App struct {
 	hiddenCommands map[string]bool
 	// aboutInfo adds lines to the about command (WithAbout).
 	aboutInfo []func(app *App) [][2]string
+	// errorHooks run when ReportError is called (HTTP 5xx, panics, failed jobs).
+	errorHooks    []ErrorHook
+	errorHookOnce sync.Once
 
 	mu     sync.Mutex
 	booted bool
@@ -456,6 +459,7 @@ type options struct {
 	benchScenarios []BenchScenario
 	hiddenCommands map[string]bool
 	aboutInfo      []func(app *App) [][2]string
+	errorHooks     []ErrorHook
 	mailTransport  mail.Transport
 	listeners      []events.Registration
 	jobs           []queue.Registration
@@ -652,6 +656,10 @@ func (a *App) initSubsystems(o *options, dt *devtools.Devtools, logs appLogging)
 	// same name replaces a build-time one rather than the other way round.
 	for _, hc := range o.healthChecks {
 		a.AddHealthCheck(hc.name, hc.check)
+	}
+
+	for _, hook := range o.errorHooks {
+		a.OnError(hook)
 	}
 
 	if dt != nil {

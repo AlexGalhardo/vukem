@@ -251,6 +251,8 @@ func (a *App) Queue() (*queue.Queue, error) {
 			q.AddObserver(obs)
 		}
 
+		q.AddObserver(appErrorQueueObserver{app: a})
+
 		regs, err := a.jobRegistrations()
 		if err != nil {
 			a.queueErr = err
