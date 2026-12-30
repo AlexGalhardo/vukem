@@ -60,6 +60,11 @@ type Options struct {
 	Clock func() time.Time
 	// SkipMigrations does not run registered migrations.
 	SkipMigrations bool
+	// SchemaCache copies a pre-migrated SQLite template database into the
+	// test's temporary directory instead of running migrations from scratch
+	// on every test (ignored when Env sets DATABASE_URL or SkipMigrations is
+	// true).
+	SchemaCache *SchemaCache
 	// AppOptions are extra vukem options passed to build.
 	AppOptions []vukem.Option
 }
@@ -107,6 +112,19 @@ func Build(tb testing.TB, build vukem.BuildFunc, opts ...Options) (*App, error) 
 	}
 	maps.Copy(env, o.Env)
 
+	usedSchemaCache := false
+	if o.SchemaCache != nil && !o.SkipMigrations {
+		if _, hasURL := o.Env["DATABASE_URL"]; !hasURL {
+			clonedURL, cloneErr := o.SchemaCache.cloneInto(tb.Context(), tb.TempDir(), o.AppOptions)
+			if cloneErr != nil {
+				return nil, cloneErr
+			}
+
+			env["DATABASE_URL"] = clonedURL
+			usedSchemaCache = true
+		}
+	}
+
 	// Isolate local storage paths to test-owned temp directories so tests
 	// never pollute the working directory or fail on read-only mounts.
 	// Allocated before registering app.Shutdown so Shutdown closes any
@@ -147,7 +165,7 @@ func Build(tb testing.TB, build vukem.BuildFunc, opts ...Options) (*App, error) 
 		return nil, fmt.Errorf("vukemtest: boot: %w", err)
 	}
 
-	if !o.SkipMigrations {
+	if !o.SkipMigrations && !usedSchemaCache {
 		m, err := app.Migrator()
 		if err != nil {
 			return nil, fmt.Errorf("vukemtest: open database: %w", err)
