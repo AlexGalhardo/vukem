@@ -635,10 +635,12 @@ func loadAppConfig(opts []Option) (options, *config.Source, Config, error) {
 
 	cfg.Devtools = cfg.Devtools || o.devtools
 
-	for _, fn := range o.validate {
-		probe := &App{Config: cfg, Source: src, Kind: o.kind, Version: o.version}
-		if err := fn(probe); err != nil {
-			return options{}, nil, Config{}, fmt.Errorf("vukem: validate: %w", err)
+	if o.kind != KindWarmup {
+		for _, fn := range o.validate {
+			probe := &App{Config: cfg, Source: src, Kind: o.kind, Version: o.version}
+			if err := fn(probe); err != nil {
+				return options{}, nil, Config{}, fmt.Errorf("vukem: validate: %w", err)
+			}
 		}
 	}
 
