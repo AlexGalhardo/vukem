@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-30
+
+### Added
+
+- **ratelimit:** Add ByJSONField key extractor preserving request body ([31117a0](https://github.com/AlexGalhardo/vukem/commit/31117a0631bf251bd152c911ee69fb2dee2a29d2))
+- **schema:** Add Migrator.RollbackTo helper for targeted migration rollbacks ([33b0697](https://github.com/AlexGalhardo/vukem/commit/33b0697b5e2ed1a0903699cb002b3c3a85678611))
+- **crypt:** Add SealJSON, OpenJSON and IsSealedJSON envelope helpers ([2adec39](https://github.com/AlexGalhardo/vukem/commit/2adec3915448fac3c7af0ce34d2e5b76a6629f67))
+- **site:** Simplify landing page hero and expand code examples ([00d429d](https://github.com/AlexGalhardo/vukem/commit/00d429d61831137db7be3358cb44ddad3e5f2d4f))
+- **z:** Add ASCIIAlnum, NoSpaces, Pattern, and PasswordPolicy helpers ([758fe38](https://github.com/AlexGalhardo/vukem/commit/758fe389f45a595498dbb830d4e7cc5e135e0c29))
+- **database:** Add SQLite desktop pool defaults helper ([0a62354](https://github.com/AlexGalhardo/vukem/commit/0a62354bbd1b2d5d909792531b3d52d15fa7618b))
+- **vukem:** Add unified OnError hook for HTTP, panic, queue, and app errors ([03c085a](https://github.com/AlexGalhardo/vukem/commit/03c085ab0f427fea2a6317d849e58744e7fed476))
+- **vukemtest:** Add SchemaCache to clone a migrated SQLite template per test ([7c37e21](https://github.com/AlexGalhardo/vukem/commit/7c37e21833fb4abb8300e64630f8ff31db4f0b06))
+- **auth/totp:** Add StepAt and CodeAtStep helpers and replay test docs ([4a75823](https://github.com/AlexGalhardo/vukem/commit/4a758239445f812e780e305df91fb48b37e31776))
+- **api:** Add Scopes, Offline, and MCPExpose metadata with Operations helper ([0e63948](https://github.com/AlexGalhardo/vukem/commit/0e63948fdaad6b8f2807a0828476014d3b2c194a))
+
+### Fixed
+
+- **cli:** Pin contrib/stripe v0.5.5 in install:billing ([a795b74](https://github.com/AlexGalhardo/vukem/commit/a795b74bedcd052a1e6371e508f465f4dcb72778))
+- **cli:** Pin contrib/studio v0.2.0 in vukem studio ([3bbe230](https://github.com/AlexGalhardo/vukem/commit/3bbe230d24955cca4d1e2525494ecb3fc58ed66f))
+- **vukemtest:** Isolate default storage directory in t.TempDir() ([5945acc](https://github.com/AlexGalhardo/vukem/commit/5945acc481f77cce7841aa4e31db1007ec85ab89))
+- **orm:** Accept case-insensitive sort directions and hint constants in errors ([6331b5a](https://github.com/AlexGalhardo/vukem/commit/6331b5a079b5517799d5ba9141290458b0056da7))
+- **vukem:** Skip runtime validators in warmup introspection mode ([e20537e](https://github.com/AlexGalhardo/vukem/commit/e20537e7106d6928fba498adda14d19e037409df))
+
 ## [0.50.0] - 2026-12-28
 
 ### Added
@@ -1952,7 +1975,8 @@ Project foundation. No framework code yet; see [PLAN.md](PLAN.md) for the roadma
 - README, MIT license, CONTRIBUTING, SECURITY and CODE_OF_CONDUCT.
 - Agent configuration: `AGENTS.md`, `CLAUDE.md`, path-scoped `.claude/rules/`, Go skills and project settings.
 
-[Unreleased]: https://github.com/AlexGalhardo/vukem/compare/v0.50.0...HEAD
+[Unreleased]: https://github.com/AlexGalhardo/vukem/compare/v0.51.0...HEAD
+[0.51.0]: https://github.com/AlexGalhardo/vukem/compare/v0.50.0...v0.51.0
 [0.50.0]: https://github.com/AlexGalhardo/vukem/compare/v0.49.0...v0.50.0
 [0.49.0]: https://github.com/AlexGalhardo/vukem/compare/v0.48.0...v0.49.0
 [0.48.0]: https://github.com/AlexGalhardo/vukem/compare/v0.47.0...v0.48.0
