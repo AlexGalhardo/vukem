@@ -12,10 +12,6 @@ export type Tab = {
   /** Docs pages and example files the code is trimmed from; keep them in sync. */
   source: string;
   files: TabFile[];
-  title: string;
-  /** `[[term|definition]]` becomes a tooltip. */
-  text: string;
-  points: string[];
 };
 
 export const tabs: Tab[] = [
@@ -101,13 +97,6 @@ func (pc *PostController) find(c *web.Ctx) (models.Post, error) {
 }`,
       },
     ],
-    title: "Plain net/http routing, with names and groups.",
-    text: "Routes sit on Go's own [[ServeMux|The standard library router in net/http. Since Go 1.22 it matches methods and wildcards.]], so a handler is an ordinary function. Vukem adds the parts it lacks.",
-    points: [
-      "Named routes and URL generation",
-      "A [[resource|One call that registers the seven RESTful routes of a controller: index, create, store, show, edit, update, destroy.]] line gives seven routes",
-      "Route mistakes fail at boot, not in production",
-    ],
   },
   {
     id: "validation",
@@ -168,13 +157,6 @@ var StoreCommentSchema = z.Struct[StoreComment](z.Shape{
         lang: "go",
         code: `r.Resource("posts.comments", controllers.NewCommentController(db))`,
       },
-    ],
-    title: "Parse the input, don't just check it.",
-    text: "A [[z schema|Zod-style schemas in the z package. They describe valid input once and turn raw form, JSON or query data into a typed Go value.]] turns untrusted input into a typed struct, or a list of every problem it found.",
-    points: [
-      "Forms, JSON and query strings, one schema",
-      "Errors as a 422, redirect or htmx fragment",
-      "Translatable messages, shared with the admin",
     ],
   },
   {
@@ -251,13 +233,6 @@ func (h *PostController) Store(c *web.Ctx) error {
 	return c.JSON(http.StatusCreated, post)
 }`,
       },
-    ],
-    title: "Typed queries, no Active Record.",
-    text: "A model is a plain struct. [[Generics|Go's type parameters. QueryOf[models.Post] returns a []models.Post, so there is nothing to cast.]] give you the right slice back, and every value travels as a bound parameter.",
-    points: [
-      "The executor is passed in: a db or a [[tx|A database transaction: the same call works inside it, so a handler can be atomic.]], same call",
-      "Relations, soft deletes and encrypted columns",
-      "Migrations, factories and seeders included",
     ],
   },
   {
@@ -456,13 +431,6 @@ export default function Index({ posts }: Props) {
   );
 }`,
       },
-    ],
-    title: "Server-rendered pages, with htmx or Inertia.",
-    text: "Views are [[html/template|Go's standard HTML templating package. It escapes output by default.]] files. A named block can be rendered alone, so one URL serves the page and its live fragment. Or hand the page to a React component with [[Inertia|A protocol that lets a Go controller return a page name and its props. React renders it, and later visits arrive as JSON, with no API to design.]].",
-    points: [
-      "Layouts, partials and Vite assets",
-      "[[htmx 4|A small library that swaps HTML fragments from the server, so a page updates without a JSON API. The starter vendors version 4.0.1.]], templ or Inertia (React, Vue, Svelte)",
-      "The same action answers HTML and JSON",
     ],
   },
   {
@@ -754,13 +722,6 @@ func (t *Tasks) GetTask(
 # {"id":"1","name":"Buy milk"}`,
       },
     ],
-    title: "REST, GraphQL or gRPC, from the same app.",
-    text: "All three sit on the same [[router|Vukem's router is built on net/http, so each API is an ordinary http.Handler and shares your middleware: request ids, logging, rate limits and auth guards.]]. Pick JSON, a [[schema|GraphQL: a typed description of every field a client may ask for, written in SDL. Resolvers are plain Go functions bound to it.]] or a [[.proto contract|Protocol Buffers: the file that describes a gRPC service. The generator writes the typed Go server and client from it.]].",
-    points: [
-      "Errors as [[problem+json|RFC 9457 problem details: one JSON error shape with type, title, status and per-field errors.]], 422 with field errors",
-      "A bad GraphQL schema fails at boot, not on the first query",
-      "[[gRPC|Binary RPC over HTTP/2. contrib/grpc uses connect-go, so one handler also answers gRPC-Web and plain JSON over HTTP.]], gRPC-Web and Connect on one port",
-    ],
   },
   {
     id: "auth",
@@ -848,13 +809,6 @@ func (PostPolicy) Update(
 }`,
       },
     ],
-    title: "Sign-in that you own.",
-    text: "vukem install:auth writes the flow into your project as code you can read and change. A [[policy|A type with one method per action, such as Update(ctx, user, post). It decides what a signed-in user may do with a record.]] decides what each user may do.",
-    points: [
-      "Sessions, API tokens and JWT",
-      "Two-factor, passkeys and social login",
-      "Policies fail closed: no rule, no access",
-    ],
   },
   {
     id: "queue",
@@ -940,12 +894,128 @@ func All(app *vukem.App) []queue.Registration {
 }`,
       },
     ],
-    title: "Background work with a struct.",
-    text: "A job is a Go struct and its handler a typed function. It is stored as [[JSON|Plain text that any version of your code can read, so a deploy can pick up the jobs queued yesterday.]], so a deploy never strands the queue.",
-    points: [
-      "Memory, SQL and Redis drivers",
-      "Retries with backoff and a failed-jobs bin",
-      "Delays and named queues per dispatch",
+  },
+  {
+    id: "scheduler",
+    label: "Scheduler",
+    source: "digging-deeper/scheduler.mdx",
+    files: [
+      {
+        path: "routes/schedule.go",
+        lang: "go",
+        code: `package routes
+
+import (
+	vukem "github.com/AlexGalhardo/vukem"
+	"github.com/AlexGalhardo/vukem/schedule"
+
+	"example.com/shop/app/jobs"
+	"example.com/shop/app/tasks"
+)
+
+// Schedule declares the scheduled tasks.
+func Schedule(s *schedule.Schedule, app *vukem.App) {
+	db, err := app.DB()
+	if err != nil {
+		app.Log.Error("schedule: database", "err", err)
+		return
+	}
+
+	s.Func("carts:prune", tasks.PruneCarts(db, app.Now)).
+		DailyAt("03:00").
+		WithoutOverlapping()
+
+	s.Job(jobs.ChargeSubscriptions{}).
+		DailyAt("06:00").
+		OnOneServer()
+
+	s.Command("reports:send", "--daily").DailyAt("08:00")
+}`,
+      },
+      {
+        path: "app/tasks/prune_carts.go",
+        lang: "go",
+        code: `package tasks
+
+import (
+	"context"
+	"time"
+
+	"github.com/AlexGalhardo/vukem/database"
+)
+
+// PruneCarts deletes carts untouched for seven days.
+func PruneCarts(
+	db *database.DB,
+	now func() time.Time,
+) func(context.Context) error {
+	return func(ctx context.Context) error {
+		cutoff := now().AddDate(0, 0, -7)
+
+		// Passing ctx lets shutdown cancel the query.
+		_, err := db.ExecContext(ctx,
+			"DELETE FROM carts WHERE updated_at < ?",
+			cutoff,
+		)
+		return err
+	}
+}`,
+      },
+    ],
+  },
+  {
+    id: "events",
+    label: "Events",
+    source: "digging-deeper/events.mdx",
+    files: [
+      {
+        path: "app/events/order_shipped.go",
+        lang: "go",
+        code: `package events
+
+// OrderShipped is dispatched once an order leaves the warehouse.
+type OrderShipped struct {
+	OrderID int64  \`json:"order_id"\`
+	Email   string \`json:"email"\`
+}`,
+      },
+      {
+        path: "app/listeners/registry.go",
+        lang: "go",
+        code: `package listeners
+
+import "github.com/AlexGalhardo/vukem/events"
+
+// All lists the event listeners; vukem make:listener appends here.
+func All() []events.Registration {
+	return []events.Registration{
+		events.OnAsync(NotifyCustomer),
+		events.OnQueued("update_stock", UpdateStock),
+	}
+}`,
+      },
+      {
+        path: "app/controllers/order_controller.go",
+        lang: "go",
+        code: `func (oc *OrderController) Ship(c *web.Ctx) error {
+	id, err := c.ParamInt("id")
+	if err != nil {
+		return err
+	}
+
+	// ... update the order row ...
+
+	err = oc.app.Events.Dispatch(c.Context(), events.OrderShipped{
+		OrderID: id,
+		Email:   "user@example.com",
+	})
+	if err != nil {
+		return err
+	}
+
+	return c.NoContent()
+}`,
+      },
     ],
   },
   {
@@ -1011,13 +1081,6 @@ func (m OrderShipped) Content() mail.Content {
 	return c.Redirect("/orders")
 }`,
       },
-    ],
-    title: "Describe an email once, send it anywhere.",
-    text: "A mailable is a small type with an envelope and a view. An environment variable picks the [[transport|The part that delivers the message: SMTP, Resend, Mailtrap, a log line or memory.]], so sending code never changes.",
-    points: [
-      "SMTP, Resend, Mailtrap, log, in-memory",
-      "HTML and text bodies from your views",
-      "Send now, queued, or after a commit",
     ],
   },
   {
@@ -1093,12 +1156,95 @@ if err != nil {
 r.Get("/posts/popular", posts.Popular).Name("posts.popular")`,
       },
     ],
-    title: "Remember the slow part.",
-    text: "Wrap a query in [[Remember|cache.Remember returns the cached value when there is one. Otherwise it runs your function, stores the result and returns it.]] and the second request skips the database. The value is any Go type that encodes to JSON.",
-    points: [
-      "Memory, database and Redis stores",
-      "Typed values with a time to live",
-      "Counters and once-only locks for scheduled work",
+  },
+  {
+    id: "storage",
+    label: "Storage",
+    source: "digging-deeper/storage.mdx",
+    files: [
+      {
+        path: "app/files/disks.go",
+        lang: "go",
+        code: `package files
+
+import (
+	"context"
+
+	vukem "github.com/AlexGalhardo/vukem"
+	"github.com/AlexGalhardo/vukem/signed"
+	"github.com/AlexGalhardo/vukem/storage"
+)
+
+type Disks struct {
+	Public  storage.Disk
+	Private storage.Disk
+	Signer  *signed.Signer
+}
+
+func New(app *vukem.App) (*Disks, error) {
+	public, err := storage.NewLocal("storage/app/public", "/storage")
+	if err != nil {
+		return nil, err
+	}
+	app.OnShutdown(func(context.Context) error { return public.Close() })
+
+	// An empty base URL makes the disk private: URL returns "".
+	private, err := storage.NewLocal("storage/app/private", "")
+	if err != nil {
+		return nil, err
+	}
+	app.OnShutdown(func(context.Context) error { return private.Close() })
+
+	key, err := app.DeriveKey("signed.urls", 32)
+	if err != nil {
+		return nil, err
+	}
+
+	return &Disks{
+		Public:  public,
+		Private: private,
+		Signer:  signed.New(key),
+	}, nil
+}`,
+      },
+      {
+        path: "app/controllers/avatar_controller.go",
+        lang: "go",
+        code: `// Store saves the author's avatar and returns its public URL.
+func (ac *AvatarController) Store(c *web.Ctx) error {
+	_, fh, err := c.FormFile("avatar")
+	if err != nil {
+		return err
+	}
+
+	p, err := storage.PutUploaded(
+		c.Context(), ac.disks.Public, fh, "avatars", storage.Images(2<<20),
+	)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(http.StatusCreated, map[string]string{
+		"path": p,
+		"url":  ac.disks.Public.URL(p),
+	})
+}`,
+      },
+      {
+        path: "app/controllers/attachment_controller.go",
+        lang: "go",
+        code: `// Download sends the reader to a link that works for 15 minutes.
+func (ac *AttachmentController) Download(c *web.Ctx) error {
+	link, err := storage.TemporaryURL(
+		ac.disks.Signer, "/files", "attachments/42.pdf", 15*time.Minute,
+	)
+	if err != nil {
+		return err
+	}
+
+	return c.Redirect(link)
+}`,
+      },
     ],
   },
   {
@@ -1145,12 +1291,44 @@ r.Get("/posts/popular", posts.Popular).Name("posts.popular")`,
 //	source.addEventListener("order", (e) => show(e.data));`,
       },
     ],
-    title: "Live updates over plain HTTP.",
-    text: "[[Server-sent events|A one-way stream from server to browser over HTTP, with automatic reconnect built into EventSource.]] push changes to the page. For two-way chat and private channels, use broadcasting.",
-    points: [
-      "Streams that stop when the browser leaves",
-      "Heartbeats and write deadlines handled for you",
-      "WebSocket broadcasting for channels and chat",
+  },
+  {
+    id: "billing",
+    label: "Billing",
+    source: "digging-deeper/billing.mdx",
+    files: [
+      {
+        path: "terminal",
+        lang: "bash",
+        code: `vukem install:auth
+vukem install:billing
+vukem migrate`,
+      },
+      {
+        path: "config/billing.go",
+        lang: "go",
+        code: `func plans() []Plan {
+	return []Plan{
+		{Name: "basic", Label: "Basic"},
+		{Name: "pro", Label: "Pro"},
+		// Needs STRIPE_PRICE_TEAM=price_...
+		{Name: "team", Label: "Team"},
+	}
+}`,
+      },
+      {
+        path: "routes/web.go",
+        lang: "go",
+        code: `b, err := billing.New(app)
+if err != nil {
+	return err
+}
+
+r.Get("/documents", documents).
+	Use(auth.Required(acc.Web), b.Subscribed())
+r.Get("/documents/{id}/pdf", exportPDF).
+	Use(auth.Required(acc.Web), b.OnPlan("pro"))`,
+      },
     ],
   },
   {
@@ -1241,13 +1419,6 @@ func Admin(r *router.Router, app *vukem.App) error {
 }`,
       },
     ],
-    title: "An admin panel from your models.",
-    text: "One resource per model, validated by the schema your forms use. Only schema keys are written: [[mass-assignment|A bug where a crafted form field changes a column the form never showed. The panel ignores any field that is not in the schema.]] protection by design.",
-    points: [
-      "vukem install:admin wires the panel",
-      "Search, filters and list columns in code",
-      "Audit log and its own authorization gate",
-    ],
   },
   {
     id: "testing",
@@ -1295,52 +1466,6 @@ func TestCreatePost(t *testing.T) {
 }`,
       },
     ],
-    title: "Test the real app, in-process.",
-    text: "[[vukemtest|The testing package. It boots your bootstrap.New in a Go test and sends requests straight to the handler, with no network port.]] boots your app with its own empty database and a client that keeps cookies, like a browser.",
-    points: [
-      "Fluent assertions on responses, sessions and rows",
-      "Fakes for mail, queues, events, cache and time",
-      "Parallel tests, each with its own database",
-    ],
-  },
-  {
-    id: "cli",
-    label: "CLI",
-    source: "cli/overview.mdx, cli/reference-new.mdx, cli/reference-make.mdx",
-    files: [
-      {
-        path: "terminal",
-        lang: "bash",
-        code: `# Scaffold a project with the Finance example, migrated and seeded
-vukem new shop --example finance --seed
-cd shop
-
-# Generate code you own
-vukem make:model Post -m -f
-vukem make:controller Comment --resource
-vukem make:job SendInvoice
-vukem make:mail OrderShipped
-
-# Wire a whole feature
-vukem install:auth
-vukem install:admin
-
-# Run migrations, inspect routes, test
-vukem migrate
-vukem route:list
-go test ./tests/...
-
-# Live reload on every save
-vukem serve`,
-      },
-    ],
-    title: "One binary, from scaffold to live reload.",
-    text: "Create a project, generate code, run with rebuilds on every save. Generators write [[ordinary Go files|No runtime magic: the generated code is yours to read, change and commit.]], not a hidden layer.",
-    points: [
-      "Starters: HTMX, templ, Inertia, JSON API",
-      "Generators for models, jobs, mail and more",
-      "Finance SaaS example: auth, billing, admin",
-    ],
   },
   {
     id: "docker",
@@ -1368,13 +1493,6 @@ docker compose exec app sh -c "cat storage/finance-admin-*.txt"
 docker compose down -v`,
       },
     ],
-    title: "Try an example without installing Go.",
-    text: "--prebuilt writes a Compose file that runs the published example [[image|A packaged copy of the app. Images are published to GHCR and Docker Hub with X.Y.Z, X.Y and latest tags.]]. Drop the flag later to get the source.",
-    points: [
-      "Todo and Finance example images, signed in CI",
-      "Ports bound to 127.0.0.1: off the network by default",
-      "A demo, not a deployment: read the README first",
-    ],
   },
 ];
 
@@ -1382,44 +1500,12 @@ export const commands = [
   "go install github.com/AlexGalhardo/vukem/cmd/vukem@latest",
   "vukem new myapp",
   "vukem new shop --example finance --seed",
+  "vukem install:auth",
+  "vukem install:admin",
+  "vukem make:model Post -m -f",
+  "vukem migrate",
+  "vukem serve",
 ];
-
-export const highlights = [
-  {
-    label: "Standard library first.",
-    text: "Handlers and middleware are plain [[net/http|Go's own HTTP package. Any http.Handler works inside a Vukem app.]].",
-  },
-  {
-    label: "No magic.",
-    text: "No globals or [[init()|Go runs init functions on import. Vukem registers nothing there: you wire everything in code you can read.]] registration. Generators write files you own.",
-  },
-  {
-    label: "Batteries, opt-in.",
-    text: "SQLite works out of the box with a pure-Go driver. PostgreSQL, MySQL, Redis and S3 live in separate driver modules.",
-  },
-  {
-    label: "Secure by default.",
-    text: "Security headers with [[CSP nonces|A fresh random value per response that marks which inline scripts the browser may run.]], deny-by-default CORS and boot checks that fail closed.",
-  },
-];
-
-const escapeHtml = (s: string): string =>
-  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-
-let tipCount = 0;
-
-/** Escapes text and turns `[[term|definition]]` into an accessible tooltip trigger. */
-export function richText(text: string): string {
-  return text
-    .split(/(\[\[.+?\|.+?\]\])/g)
-    .map((part) => {
-      const m = /^\[\[(.+?)\|(.+?)\]\]$/.exec(part);
-      if (!m) return escapeHtml(part);
-      const id = `tip-${++tipCount}`;
-      return `<span class="tip" tabindex="0" aria-describedby="${id}">${escapeHtml(m[1])}</span><span id="${id}" hidden>${escapeHtml(m[2])}</span>`;
-    })
-    .join("");
-}
 
 /** Plain text of a tab file for the copy button, with a comment naming each file. */
 export function copyText(files: TabFile[]): string {
