@@ -79,8 +79,34 @@ func GenerateSecret() (string, error) {
 	return b32.EncodeToString(b), nil
 }
 
+// StepAt returns the RFC 6238 counter step for t under o.Period (default 30s).
+// It returns 0 when o.Period is not whole seconds of at least 1s.
+func StepAt(t time.Time, o Options) int64 {
+	o = o.withDefaults()
+	if !validPeriod(o.Period) {
+		return 0
+	}
+
+	return t.Unix() / int64(o.Period.Seconds())
+}
+
 // Code returns the code of secret (base32) at t.
 func Code(secret string, t time.Time, o Options) (string, error) {
+	o = o.withDefaults()
+
+	if !validPeriod(o.Period) {
+		return "", errPeriod(o.Period)
+	}
+
+	return CodeAtStep(secret, t.Unix()/int64(o.Period.Seconds()), o)
+}
+
+// CodeAtStep returns the code of secret (base32) for an explicit counter step
+// (such as StepAt(now, o) - 1 or StepAt(now, o)). Automated tests that enrol
+// and immediately sign in within the same 30-second window should pass
+// distinct steps (for example step-1 for enrolment and step for sign-in) so
+// replay protection via lastStep does not reject the second code.
+func CodeAtStep(secret string, step int64, o Options) (string, error) {
 	o = o.withDefaults()
 
 	if !validPeriod(o.Period) {
@@ -92,7 +118,7 @@ func Code(secret string, t time.Time, o Options) (string, error) {
 		return "", fmt.Errorf("totp: bad secret: %w", err)
 	}
 
-	return code(key, t.Unix()/int64(o.Period.Seconds()), o)
+	return code(key, step, o)
 }
 
 func code(key []byte, step int64, o Options) (string, error) {
@@ -135,6 +161,11 @@ func code(key []byte, step int64, o Options) (string, error) {
 // clock skew. lastStep is the step of the code the user last used (0 for
 // none): codes at or before it are refused, so a code works once. It
 // returns the matched step, to store as the new lastStep.
+//
+// In automated tests that confirm enrolment and then immediately sign in
+// within the same 30-second window, generate the enrolment code for
+// StepAt(now, o)-1 and the login code for StepAt(now, o) with [CodeAtStep]
+// so replay protection does not reject the login code.
 func Validate(secret, code string, now time.Time, lastStep int64, o Options) (int64, bool) {
 	o = o.withDefaults()
 
