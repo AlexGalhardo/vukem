@@ -894,6 +894,8 @@ func (a *App) Handler() (http.Handler, error) {
 		return nil, ErrNotBooted
 	}
 
+	a.installHTTPErrorHook()
+
 	h, err := a.Router.Handler()
 	if err != nil {
 		return nil, err
