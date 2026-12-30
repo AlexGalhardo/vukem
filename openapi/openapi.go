@@ -142,6 +142,12 @@ type Operation struct {
 	Security    []map[string][]string `json:"security,omitempty"`
 	// MaxBodyBytes is the route's body limit (api.Op.MaxBody).
 	MaxBodyBytes int64 `json:"x-max-body-bytes,omitempty"`
+	// Scopes lists required abilities/scopes (api.Op.Scopes).
+	Scopes []string `json:"x-scopes,omitempty"`
+	// Offline reports whether the operation runs locally offline (api.Op.Offline).
+	Offline bool `json:"x-offline,omitempty"`
+	// MCPExpose marks operations exposed in MCP catalogs (api.Op.MCPExpose).
+	MCPExpose bool `json:"x-mcp-expose,omitempty"`
 }
 
 // MarshalJSON writes a non-nil empty Security as "security": [], the
@@ -567,6 +573,9 @@ func typedOperation(s *Schemas, t *api.Operation) *Operation {
 		Tags:         t.Tags,
 		Deprecated:   t.Deprecated,
 		MaxBodyBytes: t.MaxBody,
+		Scopes:       slices.Clone(t.Scopes),
+		Offline:      t.Offline,
+		MCPExpose:    t.MCPExpose,
 		Responses:    map[string]Response{"default": {Ref: "#/components/responses/Problem"}},
 	}
 

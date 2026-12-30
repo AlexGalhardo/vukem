@@ -62,6 +62,17 @@ type Op struct {
 	// for POST) instead of 204. Register panics on a type that is not a valid
 	// media type.
 	Produces []string
+	// Scopes lists the authorization scopes or abilities the operation
+	// requires (e.g. "image:convert"). Exposed in OpenAPI as x-scopes and
+	// readable via [Operations] for CLI and MCP generators.
+	Scopes []string
+	// Offline reports whether the operation can execute locally without
+	// outbound network access. Exposed in OpenAPI as x-offline and readable
+	// via [Operations] for CLI and MCP catalogs.
+	Offline bool
+	// MCPExpose marks the operation for exposure by an MCP server catalog.
+	// Exposed in OpenAPI as x-mcp-expose and readable via [Operations].
+	MCPExpose bool
 }
 
 // Operation is attached to every typed route (router.RouteInfo.Doc) so
@@ -81,6 +92,26 @@ type Operation struct {
 // RouteSummary returns the operation summary; it makes Operation a
 // router.Summarizer, so route:list can print it.
 func (o *Operation) RouteSummary() string { return o.Summary }
+
+// Operations returns every typed [Operation] registered on r, in route
+// registration order, so OpenAPI exporters, CLI help generators and MCP
+// catalogs can inspect route metadata from a single source of truth.
+func Operations(r *router.Router) []*Operation {
+	if r == nil {
+		return nil
+	}
+
+	routes := r.Routes()
+	ops := make([]*Operation, 0, len(routes))
+
+	for _, rt := range routes {
+		if op, ok := rt.Doc.(*Operation); ok {
+			ops = append(ops, op)
+		}
+	}
+
+	return ops
+}
 
 // Registrar is a router.Router or router.Group.
 type Registrar interface {
