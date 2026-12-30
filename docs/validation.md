@@ -288,6 +288,8 @@ The keys are part of the contract with clients (they come in the `issues` member
 | `string.regex` | `invalid_string` | none | The {field} field format is invalid. |
 | `string.alpha` | `invalid_string` | none | The {field} field must only contain letters. |
 | `string.alphanum` | `invalid_string` | none | The {field} field must only contain letters and numbers. |
+| `string.ascii_alnum` | `invalid_string` | none | The {field} field must only contain ASCII letters and numbers. |
+| `string.no_spaces` | `invalid_string` | none | The {field} field must not contain spaces. |
 | `string.numeric` | `invalid_string` | none | The {field} field must be a number. |
 | `string.starts_with` | `invalid_string` | `prefix` | The {field} field must start with {prefix}. |
 | `string.ends_with` | `invalid_string` | `suffix` | The {field} field must end with {suffix}. |
