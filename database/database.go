@@ -223,6 +223,28 @@ type Option func(*openOptions)
 // WithDriver registers a non-SQLite driver for this Open call.
 func WithDriver(d Driver) Option { return func(o *openOptions) { o.drivers = append(o.drivers, d) } }
 
+// SQLiteDesktopConfig returns a connection pool configuration tuned for
+// local-first desktop apps combining SQLite (WAL, busy_timeout=5000,
+// synchronous=NORMAL, foreign_keys=ON) with concurrent background workers:
+// Open always isolates writes onto a single writer connection and calibrates
+// the read-only reader pool with these limits.
+func SQLiteDesktopConfig() Config {
+	return Config{
+		MaxOpen:     4,
+		MaxIdle:     2,
+		MaxLifetime: 0,
+		MaxIdleTime: 2 * time.Minute,
+	}
+}
+
+// WithSQLiteDesktopDefaults configures Open with [SQLiteDesktopConfig],
+// keeping SQLite's built-in WAL, 5s busy_timeout, synchronous=NORMAL,
+// foreign_keys=ON, and single-writer / multi-reader pool layout calibrated for
+// local-first desktop applications.
+func WithSQLiteDesktopDefaults() Option {
+	return WithConfig(SQLiteDesktopConfig())
+}
+
 // WithConfig sets pool limits and the logger.
 func WithConfig(c Config) Option {
 	return func(o *openOptions) {
